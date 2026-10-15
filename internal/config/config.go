@@ -1,0 +1,45 @@
+package config
+
+import (
+	"fmt"
+	"os"
+
+	"go.yaml.in/yaml/v3"
+)
+
+type Config struct {
+	YandexDisk YandexDisk `yaml:"yandex_disk"`
+	GitHub     GitHub     `yaml:"github"`
+	Homeworks  []int      `yaml:"homeworks"`
+}
+
+type YandexDisk struct {
+	TablePath string `yaml:"table_path"`
+	SheetName string `yaml:"sheet_name"`
+}
+
+type GitHub struct {
+	TeacherLogins []string `yaml:"teacher_logins"`
+}
+
+func Load(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+
+	var cfg Config
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return Config{}, fmt.Errorf("parse config: %w", err)
+	}
+
+	if cfg.YandexDisk.TablePath == "" {
+		return Config{}, fmt.Errorf("yandex_disk.table_path is required")
+	}
+
+	if cfg.YandexDisk.SheetName == "" {
+		return Config{}, fmt.Errorf("yandex_disk.sheet_name is required")
+	}
+
+	return cfg, nil
+}

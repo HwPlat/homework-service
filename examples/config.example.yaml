@@ -1,0 +1,10 @@
+yandex_disk:
+  table_path: "/path/to/homework.xlsx"
+  sheet_name: "Sheet1"
+
+github:
+  teacher_logins:
+    - "teacher-login"
+
+homeworks:
+  - 1
