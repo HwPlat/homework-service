@@ -3,6 +3,7 @@
 #
 # Binaries for programs and plugins
 /hw-platform
+/config.yaml
 *.exe
 *.exe~
 *.dll
