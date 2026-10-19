@@ -34,12 +34,7 @@ func NewClient(token string) *Client {
 func (c *Client) GetRepository(ctx context.Context, repositoryFullName string) (Repository, error) {
 	endpoint := baseURL + "/repos/" + repositoryFullName
 
-	req, err := http.NewRequestWithContext(
-		ctx,
-		http.MethodGet,
-		endpoint,
-		nil,
-	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return Repository{}, fmt.Errorf("create GitHub request: %w", err)
 	}
@@ -65,8 +60,7 @@ func (c *Client) GetRepository(ctx context.Context, repositoryFullName string) (
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return Repository{}, fmt.Errorf(
-			"get GitHub repository %q: unexpected status %s", repositoryFullName, resp.Status)
+		return Repository{}, fmt.Errorf("get GitHub repository %q: unexpected status %s", repositoryFullName, resp.Status)
 	}
 
 	var repository Repository
