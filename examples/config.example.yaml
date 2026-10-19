@@ -6,5 +6,4 @@ github:
   teacher_logins:
     - "teacher-login"
 
-homeworks:
-  - 1
+homework_count: 3
