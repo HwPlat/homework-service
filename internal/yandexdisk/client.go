@@ -60,6 +60,10 @@ func (c *Client) Download(ctx context.Context, tablePath string) ([]byte, error)
 		return nil, fmt.Errorf("read table: %w", err)
 	}
 
+	if len(data) == 0 {
+		return nil, fmt.Errorf("download table: response body is empty")
+	}
+
 	if len(data) > maxFileSize {
 		return nil, fmt.Errorf("table is larger than %d bytes", maxFileSize)
 	}

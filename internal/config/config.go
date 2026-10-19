@@ -8,9 +8,9 @@ import (
 )
 
 type Config struct {
-	YandexDisk YandexDisk `yaml:"yandex_disk"`
-	GitHub     GitHub     `yaml:"github"`
-	Homeworks  []int      `yaml:"homeworks"`
+	YandexDisk    YandexDisk `yaml:"yandex_disk"`
+	GitHub        GitHub     `yaml:"github"`
+	HomeworkCount int        `yaml:"homework_count"`
 }
 
 type YandexDisk struct {
@@ -39,6 +39,10 @@ func Load(path string) (Config, error) {
 
 	if cfg.YandexDisk.SheetName == "" {
 		return Config{}, fmt.Errorf("yandex_disk.sheet_name is required")
+	}
+
+	if cfg.HomeworkCount <= 0 {
+		return Config{}, fmt.Errorf("homework_count must be greater than zero")
 	}
 
 	return cfg, nil
