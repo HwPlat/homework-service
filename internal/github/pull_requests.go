@@ -13,6 +13,10 @@ type PullRequest struct {
 	Number  int    `json:"number"`
 	Title   string `json:"title"`
 	HTMLURL string `json:"html_url"`
+
+	Head struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
 }
 
 func (c *Client) ListPullRequests(ctx context.Context, repositoryFullName string) ([]PullRequest, error) {
