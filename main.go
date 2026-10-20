@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 
 	"github.com/HwPlat/homework-service/internal/config"
 	"github.com/HwPlat/homework-service/internal/github"
@@ -75,14 +76,14 @@ func main() {
 
 		homeworkNumberToPullRequest := make(map[int]github.PullRequest)
 
+		// range on PRs
 		for _, pullRequest := range pullRequests {
 			// get task number from PR title
 			homeworkNumber, err := github.ExtractHomeworkNumber(pullRequest.Title, cfg.HomeworkCount)
 			if err != nil {
 				log.Printf(
-					"repository %q: parse homework number from PR #%d %q: %v",
-					row.GitHubRepository,
-					pullRequest.Number,
+					"pull request %q: parse homework number from title %q: %v",
+					pullRequest.HTMLURL,
 					pullRequest.Title,
 					err,
 				)
@@ -96,13 +97,64 @@ func main() {
 		}
 
 		for homeworkNumber, pullRequest := range homeworkNumberToPullRequest {
-			log.Printf(
-				"repository %q: homework %d → PR #%d %q",
-				row.GitHubRepository,
-				homeworkNumber,
-				pullRequest.Number,
-				pullRequest.Title,
-			)
+			// check pull request reviews
+			reviews, err := githubClient.ListPullRequestReviews(context.Background(), row.GitHubRepository, strconv.Itoa(pullRequest.Number))
+			if err != nil {
+				log.Printf(
+					"pull request %q: list reviews for homework %d: %v",
+					pullRequest.HTMLURL,
+					homeworkNumber,
+					err,
+				)
+				continue
+			}
+
+			review, found := github.FindLatestTeacherReview(reviews, cfg.GitHub.TeacherLogins)
+			if !found {
+				log.Printf(
+					"pull request %q: no teacher review for homework %d",
+					pullRequest.HTMLURL,
+					homeworkNumber,
+				)
+				continue
+			}
+
+			if review.State == "CHANGES_REQUESTED" && review.CommitID != pullRequest.Head.SHA {
+				log.Printf(
+					"pull request %q: homework %d has new commits",
+					pullRequest.HTMLURL,
+					homeworkNumber,
+				)
+				continue
+			}
+
+			switch review.State {
+			case "CHANGES_REQUESTED":
+				log.Printf(
+					"pull request %q: homework %d: needs changes",
+					pullRequest.HTMLURL,
+					homeworkNumber,
+				)
+
+			case "APPROVED":
+				grade, err := github.ExtractGrade(review.Body)
+				if err != nil {
+					log.Printf(
+						"pull request %q: parse grade for homework %d: %v",
+						pullRequest.HTMLURL,
+						homeworkNumber,
+						err,
+					)
+					continue
+				}
+
+				log.Printf(
+					"pull request %q: homework %d: grade=%d",
+					pullRequest.HTMLURL,
+					homeworkNumber,
+					grade,
+				)
+			}
 		}
 	}
 }
