@@ -25,24 +25,24 @@ type GitHub struct {
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("read config: %w", err)
+		return Config{}, fmt.Errorf("не удалось прочитать файл конфигурации: %w", err)
 	}
 
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return Config{}, fmt.Errorf("parse config: %w", err)
+		return Config{}, fmt.Errorf("не удалось обработать файл конфигурации: %w", err)
 	}
 
 	if cfg.YandexDisk.TablePath == "" {
-		return Config{}, fmt.Errorf("yandex_disk.table_path is required")
+		return Config{}, fmt.Errorf("не указан yandex_disk.table_path")
 	}
 
 	if cfg.YandexDisk.SheetName == "" {
-		return Config{}, fmt.Errorf("yandex_disk.sheet_name is required")
+		return Config{}, fmt.Errorf("не указан yandex_disk.sheet_name")
 	}
 
 	if cfg.HomeworkCount <= 0 {
-		return Config{}, fmt.Errorf("homework_count must be greater than zero")
+		return Config{}, fmt.Errorf("homework_count должен быть больше нуля")
 	}
 
 	return cfg, nil

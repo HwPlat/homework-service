@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/HwPlat/homework-service/internal/config"
 	"github.com/HwPlat/homework-service/internal/github"
@@ -13,6 +14,15 @@ import (
 	"github.com/HwPlat/homework-service/internal/yandexdisk"
 	"github.com/joho/godotenv"
 )
+
+func logCellIssue(issue spreadsheet.CellIssue) {
+	logMessage := issue.Comment
+	if issue.LogMessage != "" {
+		logMessage = issue.LogMessage
+	}
+
+	log.Printf("ошибка в таблице: строка %d, столбец %d: %s", issue.RowNumber, issue.ColumnNumber, logMessage)
+}
 
 func main() {
 	// read config and env variables
@@ -22,57 +32,80 @@ func main() {
 	}
 
 	if err := godotenv.Load(); err != nil {
-		log.Printf("load .env: %v", err)
+		log.Printf("не удалось загрузить .env: %v", err)
 	}
 
 	yandexDiskToken, exists := os.LookupEnv("YANDEX_DISK_TOKEN")
 	if !exists || yandexDiskToken == "" {
-		log.Fatal("YANDEX_DISK_TOKEN is required")
+		log.Fatal("не указан YANDEX_DISK_TOKEN")
 	}
 
 	githubToken, exists := os.LookupEnv("GITHUB_TOKEN")
 	if !exists || githubToken == "" {
-		log.Fatal("GITHUB_TOKEN is required")
+		log.Fatal("не указан GITHUB_TOKEN")
 	}
 
-	// connect to yandex disk and download xlsx file
+	// connect to yandex disk, download xlsx file and parse it
 	yandexDiskClient := yandexdisk.NewClient(yandexDiskToken)
 
 	data, err := yandexDiskClient.Download(context.Background(), cfg.YandexDisk.TablePath)
 	if err != nil {
 		log.Fatal(err)
 	}
+	log.Printf("таблица скачана из %s", cfg.YandexDisk.TablePath)
 
 	table, err := spreadsheet.Parse(data, cfg.YandexDisk.SheetName, cfg.HomeworkCount)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	log.Printf("parsed %d students, found %d row issues", len(table.Rows), len(table.Issues))
-	fmt.Println()
-
-	for _, issue := range table.Issues {
-		log.Printf("row %d: %s", issue.RowNumber, issue.Message)
-	}
-	fmt.Println()
+	log.Printf("обработано строк студентов: %d", len(table.Rows))
 
 	// connect to github
 	githubClient := github.NewClient(githubToken)
+	moscowTimeZone := time.FixedZone("МСК", 3*60*60)
+
+	// changes to be written in xslx
+	var homeworkResults []spreadsheet.HomeworkResult
+	var checkedRepositoryRows []int
+
+	// logging
+	// firstly issues after table parsing
+	cellIssues := table.CellIssues
+	for _, issue := range cellIssues {
+		logCellIssue(issue)
+	}
+
+	// later issues (from GitHub for example)
+	addCellIssue := func(issue spreadsheet.CellIssue) {
+		cellIssues = append(cellIssues, issue)
+		logCellIssue(issue)
+	}
+
+	log.Printf("начата проверка репозиториев GitHub: %d", len(table.Rows))
 
 	// range on students
 	for _, row := range table.Rows {
-		_, err := githubClient.GetRepository(context.Background(), row.GitHubRepository)
-		if err != nil {
-			log.Printf("check GitHub repository %q: %v", row.GitHubRepository, err)
+		if len(row.GradedHomeworks) == cfg.HomeworkCount {
 			continue
 		}
 
 		// get PRs
 		pullRequests, err := githubClient.ListPullRequests(context.Background(), row.GitHubRepository)
 		if err != nil {
-			log.Printf("list pull requests for repository %q: %v", row.GitHubRepository, err)
+			addCellIssue(spreadsheet.CellIssue{
+				RowNumber:    row.RowNumber,
+				ColumnNumber: spreadsheet.RepositoryColumnNumber,
+				Comment:      err.Error(),
+				LogMessage: fmt.Sprintf(
+					"не удалось получить список PR репозитория https://github.com/%s: %v",
+					row.GitHubRepository,
+					err,
+				),
+			})
 			continue
 		}
+		checkedRepositoryRows = append(checkedRepositoryRows, row.RowNumber)
 
 		homeworkNumberToPullRequest := make(map[int]github.PullRequest)
 
@@ -81,12 +114,7 @@ func main() {
 			// get task number from PR title
 			homeworkNumber, err := github.ExtractHomeworkNumber(pullRequest.Title, cfg.HomeworkCount)
 			if err != nil {
-				log.Printf(
-					"pull request %q: parse homework number from title %q: %v",
-					pullRequest.HTMLURL,
-					pullRequest.Title,
-					err,
-				)
+				log.Printf("ошибка PR %q: %v", pullRequest.HTMLURL, err)
 				continue
 			}
 
@@ -96,65 +124,136 @@ func main() {
 			}
 		}
 
-		for homeworkNumber, pullRequest := range homeworkNumberToPullRequest {
-			// check pull request reviews
+		for homeworkNumber := 1; homeworkNumber <= cfg.HomeworkCount; homeworkNumber++ {
+			if row.GradedHomeworks[homeworkNumber] {
+				continue
+			}
+
+			// find relevant PR for each homework
+			pullRequest, exists := homeworkNumberToPullRequest[homeworkNumber]
+			// no PR -> empty cell
+			if !exists {
+				homeworkResults = append(homeworkResults, spreadsheet.HomeworkResult{
+					RowNumber:      row.RowNumber,
+					HomeworkNumber: homeworkNumber,
+					Value:          spreadsheet.EmptyValue,
+				})
+				continue
+			}
+
+			// list PR reviews
 			reviews, err := githubClient.ListPullRequestReviews(context.Background(), row.GitHubRepository, strconv.Itoa(pullRequest.Number))
 			if err != nil {
-				log.Printf(
-					"pull request %q: list reviews for homework %d: %v",
-					pullRequest.HTMLURL,
-					homeworkNumber,
-					err,
-				)
+				addCellIssue(spreadsheet.CellIssue{
+					RowNumber:    row.RowNumber,
+					ColumnNumber: spreadsheet.RepositoryColumnNumber + homeworkNumber,
+					Comment:      err.Error(),
+					LogMessage: fmt.Sprintf(
+						"не удалось получить список ревью PR %q для ДЗ %d: %v",
+						pullRequest.HTMLURL,
+						homeworkNumber,
+						err,
+					),
+				})
 				continue
 			}
 
 			review, found := github.FindLatestTeacherReview(reviews, cfg.GitHub.TeacherLogins)
 			if !found {
-				log.Printf(
-					"pull request %q: no teacher review for homework %d",
-					pullRequest.HTMLURL,
-					homeworkNumber,
-				)
+				homeworkResults = append(homeworkResults, spreadsheet.HomeworkResult{
+					RowNumber:      row.RowNumber,
+					HomeworkNumber: homeworkNumber,
+					Value:          spreadsheet.AwaitingReviewValue,
+					PullRequestURL: pullRequest.HTMLURL,
+					Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
+				})
 				continue
 			}
 
+			// new commit after requested changes
 			if review.State == "CHANGES_REQUESTED" && review.CommitID != pullRequest.Head.SHA {
-				log.Printf(
-					"pull request %q: homework %d has new commits",
-					pullRequest.HTMLURL,
-					homeworkNumber,
-				)
+				homeworkResults = append(homeworkResults, spreadsheet.HomeworkResult{
+					RowNumber:      row.RowNumber,
+					HomeworkNumber: homeworkNumber,
+					Value:          spreadsheet.AwaitingReviewValue,
+					PullRequestURL: pullRequest.HTMLURL,
+					Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
+				})
 				continue
 			}
 
 			switch review.State {
 			case "CHANGES_REQUESTED":
-				log.Printf(
-					"pull request %q: homework %d: needs changes",
-					pullRequest.HTMLURL,
-					homeworkNumber,
-				)
+				homeworkResults = append(homeworkResults, spreadsheet.HomeworkResult{
+					RowNumber:      row.RowNumber,
+					HomeworkNumber: homeworkNumber,
+					Value:          spreadsheet.NeedsChangesValue,
+					PullRequestURL: pullRequest.HTMLURL,
+				})
 
 			case "APPROVED":
 				grade, err := github.ExtractGrade(review.Body)
 				if err != nil {
-					log.Printf(
-						"pull request %q: parse grade for homework %d: %v",
-						pullRequest.HTMLURL,
-						homeworkNumber,
-						err,
-					)
+					addCellIssue(spreadsheet.CellIssue{
+						RowNumber:    row.RowNumber,
+						ColumnNumber: spreadsheet.RepositoryColumnNumber + homeworkNumber,
+						Comment:      err.Error(),
+						LogMessage: fmt.Sprintf(
+							"не удалось получить оценку из ревью PR %q для ДЗ %d: %v; текст ревью: %q",
+							pullRequest.HTMLURL,
+							homeworkNumber,
+							err,
+							review.Body,
+						),
+					})
 					continue
 				}
 
-				log.Printf(
-					"pull request %q: homework %d: grade=%d",
-					pullRequest.HTMLURL,
-					homeworkNumber,
-					grade,
-				)
+				homeworkResults = append(homeworkResults, spreadsheet.HomeworkResult{
+					RowNumber:      row.RowNumber,
+					HomeworkNumber: homeworkNumber,
+					Value:          spreadsheet.GradeValue(grade),
+					PullRequestURL: pullRequest.HTMLURL,
+				})
 			}
 		}
 	}
+	log.Printf("проверка репозиториев GitHub завершена: обработано студентов — %d/%d, результатов ДЗ — %d, ошибок в ячейках — %d", len(table.Rows), len(table.Rows), len(homeworkResults), len(cellIssues))
+
+	// download fresh table
+	log.Printf("таблица повторно скачивается перед объединением изменений")
+	freshData, err := yandexDiskClient.Download(context.Background(), cfg.YandexDisk.TablePath)
+	if err != nil {
+		log.Fatalf("не удалось повторно скачать таблицу: %v", err)
+	}
+
+	// merge data of two tables
+	mergeResult, err := spreadsheet.Merge(data, freshData, table, cfg.YandexDisk.SheetName, cfg.HomeworkCount, checkedRepositoryRows, homeworkResults, cellIssues)
+	if err != nil {
+		log.Fatalf("не удалось объединить изменения таблицы: %v", err)
+	}
+	for _, conflict := range mergeResult.Conflicts {
+		log.Printf("изменение сервиса пропущено: %s", conflict)
+	}
+	if !mergeResult.HasChanges {
+		log.Printf("таблица не изменилась, загрузка не требуется")
+		return
+	}
+	updatedData := mergeResult.Data
+	log.Printf("изменения сервиса объединены со свежей таблицей")
+
+	const outputPath = "/tmp/homework-platform-updated.xlsx"
+
+	if err := os.WriteFile(outputPath, updatedData, 0o600); err != nil {
+		log.Fatalf("не удалось сохранить обновлённую таблицу: %v", err)
+	}
+	log.Printf("обновлённая таблица сохранена в %s", outputPath)
+
+	const uploadPath = "/hw-platform/students-updated.xlsx"
+
+	log.Printf("начата загрузка обновлённой таблицы в %s", uploadPath)
+	if err := yandexDiskClient.Upload(context.Background(), uploadPath, updatedData, false); err != nil {
+		log.Fatalf("не удалось загрузить обновлённую таблицу: %v", err)
+	}
+	log.Printf("обновлённая таблица загружена в %s", uploadPath)
 }

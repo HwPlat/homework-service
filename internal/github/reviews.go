@@ -26,7 +26,7 @@ func (c *Client) ListPullRequestReviews(ctx context.Context, repositoryFullName 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return []Review{}, fmt.Errorf("create GitHub request: %w", err)
+		return []Review{}, fmt.Errorf("не удалось создать запрос списка ревью: %w", err)
 	}
 
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -39,19 +39,19 @@ func (c *Client) ListPullRequestReviews(ctx context.Context, repositoryFullName 
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return []Review{}, fmt.Errorf("get pull request reviews: %w", err)
+		return []Review{}, fmt.Errorf("не удалось получить список ревью PR: %w", err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return []Review{}, fmt.Errorf("get pull requests reviews for %q: unexpected status %s", repositoryFullName, resp.Status)
+		return []Review{}, fmt.Errorf("GitHub вернул неожиданный статус %s при получении списка ревью PR репозитория %q", resp.Status, repositoryFullName)
 	}
 
 	var pullRequestReviews []Review
 	if err := json.NewDecoder(resp.Body).Decode(&pullRequestReviews); err != nil {
-		return []Review{}, fmt.Errorf("decode GitHub pull request reviews: %w", err)
+		return []Review{}, fmt.Errorf("не удалось прочитать ответ GitHub со списком ревью PR: %w", err)
 	}
 
 	return pullRequestReviews, nil
@@ -80,35 +80,31 @@ func FindLatestTeacherReview(reviews []Review, teacherLogins []string) (Review, 
 	return Review{}, false
 }
 
-var gradePattern = regexp.MustCompile(`([0-9]+)/([0-9]+)`)
+var gradePattern = regexp.MustCompile(`^\s*([0-9]+)\s*/\s*([0-9]+)`)
 
 func ExtractGrade(body string) (int, error) {
-	matches := gradePattern.FindAllStringSubmatch(body, -1)
+	match := gradePattern.FindStringSubmatch(body)
 
-	if len(matches) == 0 {
-		return 0, fmt.Errorf("review body %q does not contain grade", body)
+	if match == nil {
+		return 0, fmt.Errorf("текст ревью не начинается с оценки")
 	}
 
-	if len(matches) > 1 {
-		return 0, fmt.Errorf("review body %q contains multiple grades", body)
-	}
-
-	grade, err := strconv.Atoi(matches[0][1])
+	grade, err := strconv.Atoi(match[1])
 	if err != nil {
-		return 0, fmt.Errorf("parse grade %q: %w", matches[0][1], err)
+		return 0, fmt.Errorf("не удалось преобразовать оценку %q в число: %w", match[1], err)
 	}
 
-	maxGrade, err := strconv.Atoi(matches[0][2])
+	maxGrade, err := strconv.Atoi(match[2])
 	if err != nil {
-		return 0, fmt.Errorf("parse maximum grade %q: %w", matches[0][2], err)
+		return 0, fmt.Errorf("не удалось преобразовать максимальную оценку %q в число: %w", match[2], err)
 	}
 
 	if maxGrade <= 0 {
-		return 0, fmt.Errorf("maximum grade must be greater than zero")
+		return 0, fmt.Errorf("максимальная оценка должна быть больше нуля")
 	}
 
 	if grade > maxGrade {
-		return 0, fmt.Errorf("grade %d is greater than maximum grade %d", grade, maxGrade)
+		return 0, fmt.Errorf("оценка %d превышает максимальную оценку %d", grade, maxGrade)
 	}
 
 	return grade, nil
