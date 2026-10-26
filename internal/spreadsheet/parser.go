@@ -10,53 +10,58 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-const requiredColumnsNumber = 3
-
 type Row struct {
 	RowNumber        int
 	StudentID        int
 	Name             string
 	GitHubRepository string
+	GradedHomeworks  map[int]bool
 }
 
-type Issue struct {
-	RowNumber int
-	Message   string
+type CellIssue struct {
+	RowNumber    int
+	ColumnNumber int
+	Comment      string
+	LogMessage   string
 }
 
 type Table struct {
-	Rows   []Row
-	Issues []Issue
+	Rows       []Row
+	CellIssues []CellIssue
+	sourceRows [][]string
 }
 
 func extractGitHubRepository(value string) (string, error) {
 	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", fmt.Errorf("ссылка на GitHub репозиторий не указана")
+	}
 
 	githubRepositoryURL, err := url.Parse(value)
 	if err != nil {
-		return "", fmt.Errorf("parse GitHub URL: %w", err)
+		return "", fmt.Errorf("некорректная ссылка на GitHub репозиторий")
 	}
 
 	if githubRepositoryURL.Hostname() != "github.com" {
-		return "", fmt.Errorf("unexpected GitHub host %q", githubRepositoryURL.Hostname())
+		return "", fmt.Errorf("некорректная ссылка на GitHub репозиторий")
 	}
 
 	path := strings.Trim(githubRepositoryURL.Path, "/")
 	parts := strings.Split(path, "/")
 
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", fmt.Errorf("invalid GitHub repository URL %q", value)
+		return "", fmt.Errorf("некорректная ссылка на GitHub репозиторий")
 	}
 
 	repository := strings.TrimSuffix(parts[1], ".git")
 	if repository == "" {
-		return "", fmt.Errorf("invalid GitHub repository URL %q", value)
+		return "", fmt.Errorf("некорректная ссылка на GitHub репозиторий")
 	}
 
 	return parts[0] + "/" + repository, nil
 }
 
-func parseRows(rows [][]string) Table {
+func parseRows(rows [][]string, homeworkCount int) Table {
 	var table Table
 
 	for i := range len(rows) {
@@ -67,52 +72,70 @@ func parseRows(rows [][]string) Table {
 			continue
 		}
 
-		// number of columns restriction
-		if len(cells) < requiredColumnsNumber {
-			table.Issues = append(table.Issues, Issue{
-				RowNumber: rowNumber,
-				Message:   fmt.Sprintf("expected at least %d cells", requiredColumnsNumber),
-			})
-			continue
+		// add empty cells for missing required cells so they can be safely validated below
+		for len(cells) < requiredColumnsNumber {
+			cells = append(cells, "")
 		}
 
 		// student_id check
-		studentIDValue := strings.TrimSpace(cells[0])
+		studentIDValue := strings.TrimSpace(cells[StudentIDColumnNumber-1])
 		studentID, err := strconv.Atoi(studentIDValue)
 		if err != nil {
-			table.Issues = append(table.Issues, Issue{
-				RowNumber: rowNumber,
-				Message:   fmt.Sprintf("student_id %q must be an integer", studentIDValue),
+			table.CellIssues = append(table.CellIssues, CellIssue{
+				RowNumber:    rowNumber,
+				ColumnNumber: StudentIDColumnNumber,
+				Comment:      fmt.Sprintf("student_id %q должен быть целым числом", studentIDValue),
 			})
 			continue
 		}
 
 		if studentID <= 0 {
-			table.Issues = append(table.Issues, Issue{
-				RowNumber: rowNumber,
-				Message:   "student_id must be greater than zero",
+			table.CellIssues = append(table.CellIssues, CellIssue{
+				RowNumber:    rowNumber,
+				ColumnNumber: StudentIDColumnNumber,
+				Comment:      "student_id должен быть больше нуля",
 			})
 			continue
 		}
 
 		// student name check
-		name := strings.TrimSpace(cells[1])
+		name := strings.TrimSpace(cells[StudentNameColumnNumber-1])
 		if name == "" {
-			table.Issues = append(table.Issues, Issue{
-				RowNumber: rowNumber,
-				Message:   `column "ФИО" is empty`,
+			table.CellIssues = append(table.CellIssues, CellIssue{
+				RowNumber:    rowNumber,
+				ColumnNumber: StudentNameColumnNumber,
+				Comment:      `столбец "ФИО" пуст`,
 			})
 			continue
 		}
 
 		// repository link check
-		githubRepository, err := extractGitHubRepository(cells[2])
+		githubRepository, err := extractGitHubRepository(cells[RepositoryColumnNumber-1])
 		if err != nil {
-			table.Issues = append(table.Issues, Issue{
-				RowNumber: rowNumber,
-				Message:   err.Error(),
+			table.CellIssues = append(table.CellIssues, CellIssue{
+				RowNumber:    rowNumber,
+				ColumnNumber: RepositoryColumnNumber,
+				Comment:      err.Error(),
+				LogMessage: fmt.Sprintf(
+					"%s: %q",
+					err,
+					strings.TrimSpace(cells[RepositoryColumnNumber-1]),
+				),
 			})
 			continue
+		}
+
+		// check if homework was already reviewed
+		gradedHomeworks := make(map[int]bool)
+		for homeworkNumber := 1; homeworkNumber <= homeworkCount; homeworkNumber++ {
+			cellIndex := RepositoryColumnNumber + homeworkNumber - 1
+			if cellIndex >= len(cells) {
+				continue
+			}
+
+			if _, err := strconv.Atoi(strings.TrimSpace(cells[cellIndex])); err == nil {
+				gradedHomeworks[homeworkNumber] = true
+			}
 		}
 
 		table.Rows = append(table.Rows, Row{
@@ -120,6 +143,7 @@ func parseRows(rows [][]string) Table {
 			StudentID:        studentID,
 			Name:             name,
 			GitHubRepository: githubRepository,
+			GradedHomeworks:  gradedHomeworks,
 		})
 	}
 
@@ -129,7 +153,7 @@ func parseRows(rows [][]string) Table {
 func Parse(data []byte, sheetName string, homeworkCount int) (Table, error) {
 	file, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
-		return Table{}, fmt.Errorf("open Excel file: %w", err)
+		return Table{}, fmt.Errorf("не удалось открыть файл Excel: %w", err)
 	}
 
 	defer func() {
@@ -138,20 +162,14 @@ func Parse(data []byte, sheetName string, homeworkCount int) (Table, error) {
 
 	rows, err := file.GetRows(sheetName)
 	if err != nil {
-		return Table{}, fmt.Errorf("read sheet %q: %w", sheetName, err)
+		return Table{}, fmt.Errorf("не удалось прочитать лист %q: %w", sheetName, err)
+	}
+	if err := validateTableStructure(rows, homeworkCount); err != nil {
+		return Table{}, err
 	}
 
-	if len(rows) == 0 {
-		return Table{}, fmt.Errorf("sheet %q is empty", sheetName)
-	}
-
-	// validate table structure
-	if err := validateHeader(rows[0], homeworkCount); err != nil {
-		return Table{}, fmt.Errorf("validate table structure: %w", err)
-	}
-
-	// then parse rows
-	table := parseRows(rows[1:])
+	table := parseRows(rows[1:], homeworkCount)
+	table.sourceRows = rows
 
 	return table, nil
 }
