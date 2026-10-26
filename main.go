@@ -141,6 +141,27 @@ func main() {
 				continue
 			}
 
+			// check that all GitHub Checks have passed
+			allChecksSuccessful, err := githubClient.AreAllChecksSuccessful(context.Background(), row.GitHubRepository, pullRequest.Head.SHA)
+			if err != nil {
+				addCellIssue(spreadsheet.CellIssue{
+					RowNumber:    row.RowNumber,
+					ColumnNumber: spreadsheet.RepositoryColumnNumber + homeworkNumber,
+					Comment:      err.Error(),
+					LogMessage: fmt.Sprintf(
+						"не удалось получить GitHub Checks для PR %q, ДЗ %d: %v",
+						pullRequest.HTMLURL,
+						homeworkNumber,
+						err,
+					),
+				})
+				continue
+			}
+
+			if !allChecksSuccessful {
+				continue
+			}
+
 			// list PR reviews
 			reviews, err := githubClient.ListPullRequestReviews(context.Background(), row.GitHubRepository, strconv.Itoa(pullRequest.Number))
 			if err != nil {
