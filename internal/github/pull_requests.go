@@ -75,6 +75,7 @@ func ExtractHomeworkNumber(title string, homeworkCount int) (int, error) {
 		return 0, fmt.Errorf("не удалось преобразовать номер ДЗ %q в число: %w", numbers[0], err)
 	}
 
+	// repeated equal numbers are allowed, but different numbers are ambiguous
 	for _, number := range numbers[1:] {
 		parsedNumber, err := strconv.Atoi(number)
 		if err != nil {

@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
+const requiredCheckName = "grade"
+
 type checkRun struct {
+	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 }
@@ -16,8 +20,8 @@ type checkRunsResponse struct {
 	CheckRuns []checkRun `json:"check_runs"`
 }
 
-func (c *Client) AreAllChecksSuccessful(ctx context.Context, repositoryFullName string, headSHA string) (bool, error) {
-	endpoint := baseURL + "/repos/" + repositoryFullName + "/commits/" + headSHA + "/check-runs?per_page=100"
+func (c *Client) IsGradeCheckSuccessful(ctx context.Context, repositoryFullName string, headSHA string) (bool, error) {
+	endpoint := baseURL + "/repos/" + repositoryFullName + "/commits/" + headSHA + "/check-runs"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -49,14 +53,17 @@ func (c *Client) AreAllChecksSuccessful(ctx context.Context, repositoryFullName 
 		return false, fmt.Errorf("не удалось прочитать ответ GitHub с Checks: %w", err)
 	}
 
-	if len(response.CheckRuns) == 0 {
-		return false, nil
-	}
+	foundRequiredCheck := false
 	for _, checkRun := range response.CheckRuns {
+		if checkRun.Name != requiredCheckName && !strings.HasSuffix(checkRun.Name, " / "+requiredCheckName) {
+			continue
+		}
+
+		foundRequiredCheck = true
 		if checkRun.Status != "completed" || checkRun.Conclusion != "success" {
 			return false, nil
 		}
 	}
 
-	return true, nil
+	return foundRequiredCheck, nil
 }

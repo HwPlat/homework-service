@@ -68,6 +68,7 @@ func isTeacher(login string, teacherLogins []string) bool {
 }
 
 func FindLatestTeacherReview(reviews []Review, teacherLogins []string) (Review, bool) {
+	// scan backwards to use the latest teacher decision
 	for _, review := range slices.Backward(reviews) {
 		if !isTeacher(review.Reviewer.Login, teacherLogins) ||
 			(review.State != "APPROVED" && review.State != "CHANGES_REQUESTED") {

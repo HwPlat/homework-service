@@ -6,9 +6,9 @@ export GOTOOLCHAIN ?= go1.27.1
 
 GO_FILES := $(shell find . -type f -name '*.go')
 
-.PHONY: up fmt fmt-check lint vet test build ci
+.PHONY: run fmt fmt-check lint vet test build ci
 
-up: ## Download the homework table and start the application
+run: ## Download the homework table and start the application
 	GOCACHE=$(GOCACHE) go run .
 
 fmt: ## Format Go files
