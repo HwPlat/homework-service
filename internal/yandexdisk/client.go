@@ -15,6 +15,7 @@ import (
 const getDownloadURLEndpoint = "https://cloud-api.yandex.net/v1/disk/resources/download"
 const getUploadURLEndpoint = "https://cloud-api.yandex.net/v1/disk/resources/upload"
 
+// set limit to 20Mb
 const maxFileSize = 20 << 20
 
 type Client struct {
@@ -28,10 +29,8 @@ type linkResponse struct {
 
 func NewClient(token string) *Client {
 	return &Client{
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
-		token: token,
+		httpClient: &http.Client{Timeout: 30 * time.Second},
+		token:      token,
 	}
 }
 

@@ -16,6 +16,7 @@ type Row struct {
 	Name             string
 	GitHubRepository string
 	GradedHomeworks  map[int]bool
+	HomeworkValues   map[int]string
 }
 
 type CellIssue struct {
@@ -72,7 +73,7 @@ func parseRows(rows [][]string, homeworkCount int) Table {
 			continue
 		}
 
-		// add empty cells for missing required cells so they can be safely validated below
+		// add "empty cells" for missing required cells so they can be safely validated below
 		for len(cells) < requiredColumnsNumber {
 			cells = append(cells, "")
 		}
@@ -125,15 +126,18 @@ func parseRows(rows [][]string, homeworkCount int) Table {
 			continue
 		}
 
-		// check if homework was already reviewed
+		// remember current values and mark already graded homeworks
 		gradedHomeworks := make(map[int]bool)
+		homeworkValues := make(map[int]string)
 		for homeworkNumber := 1; homeworkNumber <= homeworkCount; homeworkNumber++ {
 			cellIndex := RepositoryColumnNumber + homeworkNumber - 1
 			if cellIndex >= len(cells) {
 				continue
 			}
 
-			if _, err := strconv.Atoi(strings.TrimSpace(cells[cellIndex])); err == nil {
+			value := strings.TrimSpace(cells[cellIndex])
+			homeworkValues[homeworkNumber] = value
+			if _, err := strconv.Atoi(value); err == nil {
 				gradedHomeworks[homeworkNumber] = true
 			}
 		}
@@ -144,6 +148,7 @@ func parseRows(rows [][]string, homeworkCount int) Table {
 			Name:             name,
 			GitHubRepository: githubRepository,
 			GradedHomeworks:  gradedHomeworks,
+			HomeworkValues:   homeworkValues,
 		})
 	}
 
@@ -160,6 +165,7 @@ func Parse(data []byte, sheetName string, homeworkCount int) (Table, error) {
 		_ = file.Close()
 	}()
 
+	// read cell values from worksheet into rows
 	rows, err := file.GetRows(sheetName)
 	if err != nil {
 		return Table{}, fmt.Errorf("не удалось прочитать лист %q: %w", sheetName, err)
@@ -168,6 +174,7 @@ func Parse(data []byte, sheetName string, homeworkCount int) (Table, error) {
 		return Table{}, err
 	}
 
+	// parse data rows without the header
 	table := parseRows(rows[1:], homeworkCount)
 	table.sourceRows = rows
 

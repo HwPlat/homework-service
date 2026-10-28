@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,9 @@ import (
 )
 
 const commentAuthor = "Homework Platform"
+
+var relationshipTagPattern = regexp.MustCompile(`<Relationship\b[^>]*/>`)
+var contentTypeOverridePattern = regexp.MustCompile(`<Override\b[^>]*/>`)
 
 type HomeworkValue interface {
 	isHomeworkValue()
@@ -88,15 +92,17 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 	}
 	originalRowToStudentID, freshStudentIDToRow := buildStudentRowMaps(parsedTable.sourceRows, freshRows)
 
-	originalComments, err := cellToComments(originalFile, sheetName)
+	originalComments, _, err := cellToComments(originalFile, sheetName)
 	if err != nil {
 		return MergeResult{}, fmt.Errorf("не удалось прочитать комментарии исходной таблицы: %w", err)
 	}
-	freshComments, err := cellToComments(freshFile, sheetName)
+	freshComments, commentsNormalized, err := cellToComments(freshFile, sheetName)
 	if err != nil {
 		return MergeResult{}, fmt.Errorf("не удалось прочитать комментарии свежей таблицы: %w", err)
 	}
+	threadedCommentsRemoved := removeThreadedCommentParts(freshFile)
 
+	// collect planned changes by student_id and column
 	changes := make(map[cellKey]*cellChange)
 	var conflicts []string
 
@@ -131,6 +137,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		return nil
 	}
 
+	// remove old service comments only from cells checked in this run
 	for _, row := range parsedTable.Rows {
 		if err := markCellChecked(row.RowNumber, StudentIDColumnNumber); err != nil {
 			return MergeResult{}, err
@@ -162,7 +169,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		}
 	}
 
-	// turn all cell issues into one xslx comment
+	// turn all cell issues into one xlsx comment
 	for _, issue := range cellIssues {
 		change, ok := addChange(issue.RowNumber, issue.ColumnNumber)
 		if !ok {
@@ -188,10 +195,11 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		return keys[i].studentID < keys[j].studentID
 	})
 
-	hasChanges := false
-	commentsChanged := false
+	hasChanges := threadedCommentsRemoved || commentsNormalized
+	commentsChanged := threadedCommentsRemoved || commentsNormalized
 	repositoryUnchanged := make(map[int]bool)
 
+	// apply changes only if the teacher did not edit the cell after the first download
 	for _, key := range keys {
 		change := changes[key]
 		freshRowNumber, exists := freshStudentIDToRow[key.studentID]
@@ -333,16 +341,49 @@ func buildStudentRowMaps(originalRows [][]string, freshRows [][]string) (map[int
 
 // maps cell to its comment
 // "C2": {Text: "..."}
-func cellToComments(file *excelize.File, sheetName string) (map[string]excelize.Comment, error) {
+func cellToComments(file *excelize.File, sheetName string) (map[string]excelize.Comment, bool, error) {
 	comments, err := file.GetComments(sheetName)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	normalized := false
 	result := make(map[string]excelize.Comment, len(comments))
 	for _, comment := range comments {
+		originalText := strings.TrimSpace(comment.Text)
+		wasThreaded := strings.HasPrefix(originalText, "[Threaded comment]") || strings.HasPrefix(comment.Author, "tc={")
+		comment.Text = cleanCommentText(originalText)
+		if comment.Text != originalText {
+			normalized = true
+		}
+		if comment.Text == "" {
+			continue
+		}
+		if wasThreaded && comment.Author != commentAuthor {
+			comment.Author = commentAuthor
+			normalized = true
+		}
 		result[comment.Cell] = comment
 	}
-	return result, nil
+	return result, normalized, nil
+}
+
+func cleanCommentText(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "[Threaded comment]") {
+		return text
+	}
+
+	const commentMarker = "\nComment:\n"
+	commentStart := strings.Index(text, commentMarker)
+	if commentStart == -1 {
+		return ""
+	}
+	text = text[commentStart+len(commentMarker):]
+	if replyStart := strings.Index(text, "\nReply:\n"); replyStart != -1 {
+		text = text[:replyStart]
+	}
+
+	return strings.TrimSpace(text)
 }
 
 func readCellState(file *excelize.File, sheetName string, cell string, comments map[string]excelize.Comment) (cellState, error) {
@@ -460,7 +501,7 @@ func replaceComments(file *excelize.File, sheetName string, comments map[string]
 		commentsBySheet[currentSheetName] = existingComments
 	}
 
-	// removing the empty parts so comments are visible (beacuse of excelize)
+	// remove empty comment parts so comments are visible in LibreOffice
 	for path := range file.Comments {
 		delete(file.Comments, path)
 		file.Pkg.Delete(path)
@@ -477,4 +518,51 @@ func replaceComments(file *excelize.File, sheetName string, comments map[string]
 		}
 	}
 	return nil
+}
+
+func removeThreadedCommentParts(file *excelize.File) bool {
+	removed := false
+
+	file.Pkg.Range(func(key, value any) bool {
+		path := key.(string)
+		content := value.([]byte)
+
+		if strings.HasPrefix(path, "xl/threadedComments/") || strings.HasPrefix(path, "xl/persons/") {
+			file.Pkg.Delete(path)
+			removed = true
+			return true
+		}
+
+		if strings.HasSuffix(path, ".rels") {
+			updatedContent := relationshipTagPattern.ReplaceAllFunc(content, func(tag []byte) []byte {
+				if bytes.Contains(tag, []byte("relationships/threadedComment")) || bytes.Contains(tag, []byte("relationships/person")) {
+					return nil
+				}
+				return tag
+			})
+			if !bytes.Equal(content, updatedContent) {
+				file.Pkg.Store(path, updatedContent)
+				file.Relationships.Delete(path)
+				removed = true
+			}
+		}
+
+		if path == "[Content_Types].xml" {
+			updatedContent := contentTypeOverridePattern.ReplaceAllFunc(content, func(tag []byte) []byte {
+				if bytes.Contains(tag, []byte("threadedcomments+xml")) || bytes.Contains(tag, []byte("person+xml")) {
+					return nil
+				}
+				return tag
+			})
+			if !bytes.Equal(content, updatedContent) {
+				file.Pkg.Store(path, updatedContent)
+				file.ContentTypes = nil
+				removed = true
+			}
+		}
+
+		return true
+	})
+
+	return removed
 }
