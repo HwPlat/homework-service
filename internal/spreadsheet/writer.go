@@ -90,6 +90,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 	if err := validateTableStructure(freshRows, homeworkCount); err != nil {
 		return MergeResult{}, fmt.Errorf("не удалось проверить свежую таблицу: %w", err)
 	}
+	freshTable := parseRows(freshRows[1:], homeworkCount)
 	originalRowToStudentID, freshStudentIDToRow := buildStudentRowMaps(parsedTable.sourceRows, freshRows)
 
 	originalComments, _, err := cellToComments(originalFile, sheetName)
@@ -171,6 +172,10 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 	// turn all cell issues into one xlsx comment
 	for _, issue := range cellIssues {
+		if _, exists := originalRowToStudentID[issue.RowNumber]; !exists && issue.ColumnNumber == StudentIDColumnNumber {
+			continue
+		}
+
 		change, ok := addChange(issue.RowNumber, issue.ColumnNumber)
 		if !ok {
 			continue
@@ -288,6 +293,25 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 			delete(freshComments, freshCell)
 			commentsChanged = true
 		}
+		hasChanges = true
+	}
+
+	// validate student_id again in the fresh table because an invalid ID cannot be used as a merge key
+	for _, issue := range freshTable.CellIssues {
+		if issue.ColumnNumber != StudentIDColumnNumber {
+			continue
+		}
+
+		cell, err := excelize.CoordinatesToCellName(issue.ColumnNumber, issue.RowNumber)
+		if err != nil {
+			return MergeResult{}, fmt.Errorf("не удалось определить ячейку student_id: %w", err)
+		}
+		comment := excelize.Comment{Author: commentAuthor, Cell: cell, Text: issue.Comment}
+		if existing, exists := freshComments[cell]; exists && existing.Author == comment.Author && existing.Text == comment.Text {
+			continue
+		}
+		freshComments[cell] = comment
+		commentsChanged = true
 		hasChanges = true
 	}
 
