@@ -38,6 +38,10 @@ func extractGitHubRepository(value string) (string, error) {
 		return "", fmt.Errorf("ссылка на GitHub репозиторий не указана")
 	}
 
+	if !strings.Contains(value, "://") {
+		value = "https://" + value
+	}
+
 	githubRepositoryURL, err := url.Parse(value)
 	if err != nil {
 		return "", fmt.Errorf("некорректная ссылка на GitHub репозиторий")
