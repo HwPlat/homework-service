@@ -6,30 +6,31 @@ import (
 	"strings"
 )
 
-func validateTableStructure(rows [][]string, homeworkCount int) error {
+func validateTableStructure(rows [][]string, homeworkCount int) (RequiredColumnNumbers, error) {
 	if len(rows) == 0 {
-		return fmt.Errorf("лист пуст")
+		return RequiredColumnNumbers{}, fmt.Errorf("лист пуст")
 	}
-	if err := validateHeader(rows[0], homeworkCount); err != nil {
-		return fmt.Errorf("таблица не соответствует шаблону: %w", err)
+	columnNumbers, err := validateHeader(rows[0], homeworkCount)
+	if err != nil {
+		return RequiredColumnNumbers{}, fmt.Errorf("таблица не соответствует шаблону: %w", err)
 	}
 
 	studentIDToRow := make(map[int]int)
 
 	for rowIndex := 1; rowIndex < len(rows); rowIndex++ {
 		cells := rows[rowIndex]
-		if len(cells) < StudentIDColumnNumber {
+		if len(cells) < columnNumbers.StudentID {
 			continue
 		}
 
-		studentID, err := strconv.Atoi(strings.TrimSpace(cells[StudentIDColumnNumber-1]))
+		studentID, err := strconv.Atoi(strings.TrimSpace(cells[columnNumbers.StudentID-1]))
 		if err != nil || studentID <= 0 {
 			continue
 		}
 
 		rowNumber := rowIndex + 1
 		if previousRowNumber, exists := studentIDToRow[studentID]; exists {
-			return fmt.Errorf(
+			return RequiredColumnNumbers{}, fmt.Errorf(
 				"student_id %d повторяется в строках %d и %d",
 				studentID,
 				previousRowNumber,
@@ -39,27 +40,41 @@ func validateTableStructure(rows [][]string, homeworkCount int) error {
 		studentIDToRow[studentID] = rowNumber
 	}
 
-	return nil
+	return columnNumbers, nil
 }
 
-func validateHeader(header []string, homeworkCount int) error {
-	expectedHeader := []string{"student_id", "ФИО", "Репозиторий"}
+func validateHeader(header []string, homeworkCount int) (RequiredColumnNumbers, error) {
+	requiredHeaders := []string{StudentIDHeader, StudentNameHeader, RepositoryHeader}
 
 	for homeworkNumber := 1; homeworkNumber <= homeworkCount; homeworkNumber++ {
-		expectedHeader = append(expectedHeader, fmt.Sprintf("ДЗ %d", homeworkNumber))
+		requiredHeaders = append(requiredHeaders, fmt.Sprintf("ДЗ %d", homeworkNumber))
 	}
 
-	if len(header) < len(expectedHeader) {
-		return fmt.Errorf("ожидалось не менее %d столбцов, получено %d", len(expectedHeader), len(header))
+	headerToColumns := make(map[string][]int)
+	for index, value := range header {
+		name := strings.TrimSpace(value)
+		headerToColumns[name] = append(headerToColumns[name], index+1)
 	}
 
-	for i, expected := range expectedHeader {
-		actual := strings.TrimSpace(header[i])
-
-		if actual != expected {
-			return fmt.Errorf("столбец %d: ожидалось %q, получено %q", i+1, expected, actual)
+	for _, name := range requiredHeaders {
+		columnNumbers, exists := headerToColumns[name]
+		if !exists {
+			return RequiredColumnNumbers{}, fmt.Errorf("обязательный столбец %q не найден", name)
+		}
+		if len(columnNumbers) > 1 {
+			return RequiredColumnNumbers{}, fmt.Errorf("обязательный столбец %q повторяется", name)
 		}
 	}
 
-	return nil
+	columnNumbers := RequiredColumnNumbers{
+		StudentID:   headerToColumns[StudentIDHeader][0],
+		StudentName: headerToColumns[StudentNameHeader][0],
+		Repository:  headerToColumns[RepositoryHeader][0],
+		Homeworks:   make(map[int]int, homeworkCount),
+	}
+	for homeworkNumber := 1; homeworkNumber <= homeworkCount; homeworkNumber++ {
+		columnNumbers.Homeworks[homeworkNumber] = headerToColumns[fmt.Sprintf("ДЗ %d", homeworkNumber)][0]
+	}
+
+	return columnNumbers, nil
 }

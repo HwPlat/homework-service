@@ -87,11 +87,17 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 	if err != nil {
 		return MergeResult{}, fmt.Errorf("не удалось прочитать лист %q свежей таблицы: %w", sheetName, err)
 	}
-	if err := validateTableStructure(freshRows, homeworkCount); err != nil {
+	freshColumnNumbers, err := validateTableStructure(freshRows, homeworkCount)
+	if err != nil {
 		return MergeResult{}, fmt.Errorf("не удалось проверить свежую таблицу: %w", err)
 	}
-	freshTable := parseRows(freshRows[1:], homeworkCount)
-	originalRowToStudentID, freshStudentIDToRow := buildStudentRowMaps(parsedTable.sourceRows, freshRows)
+	freshTable := parseRows(freshRows[1:], homeworkCount, freshColumnNumbers)
+	originalRowToStudentID, freshStudentIDToRow := buildStudentRowMaps(
+		parsedTable.sourceRows,
+		freshRows,
+		parsedTable.RequiredColumnNumbers.StudentID,
+		freshColumnNumbers.StudentID,
+	)
 
 	originalComments, _, err := cellToComments(originalFile, sheetName)
 	if err != nil {
@@ -140,21 +146,21 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 	// remove old service comments only from cells checked in this run
 	for _, row := range parsedTable.Rows {
-		if err := markCellChecked(row.RowNumber, StudentIDColumnNumber); err != nil {
+		if err := markCellChecked(row.RowNumber, parsedTable.RequiredColumnNumbers.StudentID); err != nil {
 			return MergeResult{}, err
 		}
-		if err := markCellChecked(row.RowNumber, StudentNameColumnNumber); err != nil {
+		if err := markCellChecked(row.RowNumber, parsedTable.RequiredColumnNumbers.StudentName); err != nil {
 			return MergeResult{}, err
 		}
 	}
 	for _, rowNumber := range checkedRepositoryRows {
-		if err := markCellChecked(rowNumber, RepositoryColumnNumber); err != nil {
+		if err := markCellChecked(rowNumber, parsedTable.RequiredColumnNumbers.Repository); err != nil {
 			return MergeResult{}, err
 		}
 	}
 
 	for _, result := range results {
-		columnNumber := RepositoryColumnNumber + result.HomeworkNumber
+		columnNumber := parsedTable.RequiredColumnNumbers.Homeworks[result.HomeworkNumber]
 		if err := markCellChecked(result.RowNumber, columnNumber); err != nil {
 			return MergeResult{}, err
 		}
@@ -172,7 +178,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 	// turn all cell issues into one xlsx comment
 	for _, issue := range cellIssues {
-		if _, exists := originalRowToStudentID[issue.RowNumber]; !exists && issue.ColumnNumber == StudentIDColumnNumber {
+		if _, exists := originalRowToStudentID[issue.RowNumber]; !exists && issue.ColumnNumber == parsedTable.RequiredColumnNumbers.StudentID {
 			continue
 		}
 
@@ -222,7 +228,15 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 				continue
 			}
 		} else {
-			unchanged, err := repositoryCellUnchanged(originalFile, freshFile, sheetName, change.originalRowNumber, freshRowNumber)
+			unchanged, err := repositoryCellUnchanged(
+				originalFile,
+				freshFile,
+				sheetName,
+				change.originalRowNumber,
+				freshRowNumber,
+				parsedTable.RequiredColumnNumbers.Repository,
+				freshColumnNumbers.Repository,
+			)
 			if err != nil {
 				return MergeResult{}, err
 			}
@@ -240,7 +254,11 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		if err != nil {
 			return MergeResult{}, fmt.Errorf("не удалось определить исходную ячейку: %w", err)
 		}
-		freshCell, err := excelize.CoordinatesToCellName(key.columnNumber, freshRowNumber)
+		freshColumnNumber, exists := freshColumnNumbers.correspondingColumn(parsedTable.RequiredColumnNumbers, key.columnNumber)
+		if !exists {
+			return MergeResult{}, fmt.Errorf("не удалось сопоставить столбец %d со свежей таблицей", key.columnNumber)
+		}
+		freshCell, err := excelize.CoordinatesToCellName(freshColumnNumber, freshRowNumber)
 		if err != nil {
 			return MergeResult{}, fmt.Errorf("не удалось определить свежую ячейку: %w", err)
 		}
@@ -298,7 +316,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 	// validate student_id again in the fresh table because an invalid ID cannot be used as a merge key
 	for _, issue := range freshTable.CellIssues {
-		if issue.ColumnNumber != StudentIDColumnNumber {
+		if issue.ColumnNumber != freshColumnNumbers.StudentID {
 			continue
 		}
 
@@ -333,14 +351,14 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 	return MergeResult{Data: buffer.Bytes(), HasChanges: true, Conflicts: conflicts}, nil
 }
 
-func buildStudentRowMaps(originalRows [][]string, freshRows [][]string) (map[int]int, map[int]int) {
+func buildStudentRowMaps(originalRows [][]string, freshRows [][]string, originalStudentIDColumn int, freshStudentIDColumn int) (map[int]int, map[int]int) {
 	originalRowToStudentID := make(map[int]int)
 	for rowIndex := 1; rowIndex < len(originalRows); rowIndex++ {
 		cells := originalRows[rowIndex]
-		if len(cells) < StudentIDColumnNumber {
+		if len(cells) < originalStudentIDColumn {
 			continue
 		}
-		studentID, err := strconv.Atoi(strings.TrimSpace(cells[StudentIDColumnNumber-1]))
+		studentID, err := strconv.Atoi(strings.TrimSpace(cells[originalStudentIDColumn-1]))
 		if err != nil || studentID <= 0 {
 			continue
 		}
@@ -350,10 +368,10 @@ func buildStudentRowMaps(originalRows [][]string, freshRows [][]string) (map[int
 	freshStudentIDToRow := make(map[int]int)
 	for rowIndex := 1; rowIndex < len(freshRows); rowIndex++ {
 		cells := freshRows[rowIndex]
-		if len(cells) < StudentIDColumnNumber {
+		if len(cells) < freshStudentIDColumn {
 			continue
 		}
-		studentID, err := strconv.Atoi(strings.TrimSpace(cells[StudentIDColumnNumber-1]))
+		studentID, err := strconv.Atoi(strings.TrimSpace(cells[freshStudentIDColumn-1]))
 		if err != nil || studentID <= 0 {
 			continue
 		}
@@ -476,12 +494,12 @@ func setHomeworkValue(file *excelize.File, sheetName, cell string, value Homewor
 	return nil
 }
 
-func repositoryCellUnchanged(originalFile *excelize.File, freshFile *excelize.File, sheetName string, originalRowNumber int, freshRowNumber int) (bool, error) {
-	originalCell, err := excelize.CoordinatesToCellName(RepositoryColumnNumber, originalRowNumber)
+func repositoryCellUnchanged(originalFile *excelize.File, freshFile *excelize.File, sheetName string, originalRowNumber int, freshRowNumber int, originalRepositoryColumn int, freshRepositoryColumn int) (bool, error) {
+	originalCell, err := excelize.CoordinatesToCellName(originalRepositoryColumn, originalRowNumber)
 	if err != nil {
 		return false, fmt.Errorf("не удалось определить исходную ячейку репозитория: %w", err)
 	}
-	freshCell, err := excelize.CoordinatesToCellName(RepositoryColumnNumber, freshRowNumber)
+	freshCell, err := excelize.CoordinatesToCellName(freshRepositoryColumn, freshRowNumber)
 	if err != nil {
 		return false, fmt.Errorf("не удалось определить свежую ячейку репозитория: %w", err)
 	}

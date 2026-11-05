@@ -27,9 +27,10 @@ type CellIssue struct {
 }
 
 type Table struct {
-	Rows       []Row
-	CellIssues []CellIssue
-	sourceRows [][]string
+	Rows                  []Row
+	CellIssues            []CellIssue
+	RequiredColumnNumbers RequiredColumnNumbers
+	sourceRows            [][]string
 }
 
 func extractGitHubRepository(value string) (string, error) {
@@ -66,8 +67,12 @@ func extractGitHubRepository(value string) (string, error) {
 	return parts[0] + "/" + repository, nil
 }
 
-func parseRows(rows [][]string, homeworkCount int) Table {
-	var table Table
+func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnNumbers) Table {
+	table := Table{RequiredColumnNumbers: columnNumbers}
+	lastRequiredColumn := max(columnNumbers.StudentID, columnNumbers.StudentName, columnNumbers.Repository)
+	for _, columnNumber := range columnNumbers.Homeworks {
+		lastRequiredColumn = max(lastRequiredColumn, columnNumber)
+	}
 
 	for i := range len(rows) {
 		cells := rows[i]
@@ -78,17 +83,17 @@ func parseRows(rows [][]string, homeworkCount int) Table {
 		}
 
 		// add "empty cells" for missing required cells so they can be safely validated below
-		for len(cells) < requiredColumnsNumber {
+		for len(cells) < lastRequiredColumn {
 			cells = append(cells, "")
 		}
 
 		// student_id check
-		studentIDValue := strings.TrimSpace(cells[StudentIDColumnNumber-1])
+		studentIDValue := strings.TrimSpace(cells[columnNumbers.StudentID-1])
 		studentID, err := strconv.Atoi(studentIDValue)
 		if err != nil {
 			table.CellIssues = append(table.CellIssues, CellIssue{
 				RowNumber:    rowNumber,
-				ColumnNumber: StudentIDColumnNumber,
+				ColumnNumber: columnNumbers.StudentID,
 				Comment:      fmt.Sprintf("student_id %q должен быть целым числом", studentIDValue),
 			})
 			continue
@@ -97,34 +102,34 @@ func parseRows(rows [][]string, homeworkCount int) Table {
 		if studentID <= 0 {
 			table.CellIssues = append(table.CellIssues, CellIssue{
 				RowNumber:    rowNumber,
-				ColumnNumber: StudentIDColumnNumber,
+				ColumnNumber: columnNumbers.StudentID,
 				Comment:      "student_id должен быть больше нуля",
 			})
 			continue
 		}
 
 		// student name check
-		name := strings.TrimSpace(cells[StudentNameColumnNumber-1])
+		name := strings.TrimSpace(cells[columnNumbers.StudentName-1])
 		if name == "" {
 			table.CellIssues = append(table.CellIssues, CellIssue{
 				RowNumber:    rowNumber,
-				ColumnNumber: StudentNameColumnNumber,
+				ColumnNumber: columnNumbers.StudentName,
 				Comment:      `столбец "ФИО" пуст`,
 			})
 			continue
 		}
 
 		// repository link check
-		githubRepository, err := extractGitHubRepository(cells[RepositoryColumnNumber-1])
+		githubRepository, err := extractGitHubRepository(cells[columnNumbers.Repository-1])
 		if err != nil {
 			table.CellIssues = append(table.CellIssues, CellIssue{
 				RowNumber:    rowNumber,
-				ColumnNumber: RepositoryColumnNumber,
+				ColumnNumber: columnNumbers.Repository,
 				Comment:      err.Error(),
 				LogMessage: fmt.Sprintf(
 					"%s: %q",
 					err,
-					strings.TrimSpace(cells[RepositoryColumnNumber-1]),
+					strings.TrimSpace(cells[columnNumbers.Repository-1]),
 				),
 			})
 			continue
@@ -134,12 +139,8 @@ func parseRows(rows [][]string, homeworkCount int) Table {
 		gradedHomeworks := make(map[int]bool)
 		homeworkValues := make(map[int]string)
 		for homeworkNumber := 1; homeworkNumber <= homeworkCount; homeworkNumber++ {
-			cellIndex := RepositoryColumnNumber + homeworkNumber - 1
-			if cellIndex >= len(cells) {
-				continue
-			}
-
-			value := strings.TrimSpace(cells[cellIndex])
+			columnNumber := columnNumbers.Homeworks[homeworkNumber]
+			value := strings.TrimSpace(cells[columnNumber-1])
 			homeworkValues[homeworkNumber] = value
 			if _, err := strconv.Atoi(value); err == nil {
 				gradedHomeworks[homeworkNumber] = true
@@ -174,12 +175,13 @@ func Parse(data []byte, sheetName string, homeworkCount int) (Table, error) {
 	if err != nil {
 		return Table{}, fmt.Errorf("не удалось прочитать лист %q: %w", sheetName, err)
 	}
-	if err := validateTableStructure(rows, homeworkCount); err != nil {
+	columnNumbers, err := validateTableStructure(rows, homeworkCount)
+	if err != nil {
 		return Table{}, err
 	}
 
 	// parse data rows without the header
-	table := parseRows(rows[1:], homeworkCount)
+	table := parseRows(rows[1:], homeworkCount, columnNumbers)
 	table.sourceRows = rows
 
 	return table, nil
