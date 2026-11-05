@@ -20,7 +20,7 @@ type checkRunsResponse struct {
 	CheckRuns []checkRun `json:"check_runs"`
 }
 
-func (c *Client) IsGradeCheckSuccessful(ctx context.Context, repositoryFullName string, headSHA string) (bool, error) {
+func (c *Client) IsGradeCheckSuccessfulOrMissing(ctx context.Context, repositoryFullName string, headSHA string) (bool, error) {
 	endpoint := baseURL + "/repos/" + repositoryFullName + "/commits/" + headSHA + "/check-runs"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -51,6 +51,10 @@ func (c *Client) IsGradeCheckSuccessful(ctx context.Context, repositoryFullName 
 	var response checkRunsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
 		return false, fmt.Errorf("не удалось прочитать ответ GitHub с Checks: %w", err)
+	}
+
+	if len(response.CheckRuns) == 0 {
+		return true, nil
 	}
 
 	foundRequiredCheck := false

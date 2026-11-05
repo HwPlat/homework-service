@@ -43,7 +43,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		if err != nil {
 			addCellIssue(spreadsheet.CellIssue{
 				RowNumber:    row.RowNumber,
-				ColumnNumber: spreadsheet.RepositoryColumnNumber,
+				ColumnNumber: table.RequiredColumnNumbers.Repository,
 				Comment:      err.Error(),
 				LogMessage: fmt.Sprintf(
 					"не удалось получить список PR репозитория https://github.com/%s: %v",
@@ -84,21 +84,25 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 				continue
 			}
 
-			// Checks are requested for future use, but temporarily do not affect homework status.
-			if _, err := client.IsGradeCheckSuccessful(ctx, row.GitHubRepository, pullRequest.Head.SHA); err != nil {
+			checksSuccessful, err := client.IsGradeCheckSuccessfulOrMissing(ctx, row.GitHubRepository, pullRequest.Head.SHA)
+			if err != nil {
 				log.Printf(
 					"не удалось получить GitHub Checks для PR %q, ДЗ %d: %v",
 					pullRequest.HTMLURL,
 					homeworkNumber,
 					err,
 				)
+				continue
+			}
+			if !checksSuccessful {
+				continue
 			}
 
 			reviews, err := client.ListPullRequestReviews(ctx, row.GitHubRepository, strconv.Itoa(pullRequest.Number))
 			if err != nil {
 				addCellIssue(spreadsheet.CellIssue{
 					RowNumber:    row.RowNumber,
-					ColumnNumber: spreadsheet.RepositoryColumnNumber + homeworkNumber,
+					ColumnNumber: table.RequiredColumnNumbers.Homeworks[homeworkNumber],
 					Comment:      err.Error(),
 					LogMessage: fmt.Sprintf(
 						"не удалось получить список ревью PR %q для ДЗ %d: %v",
@@ -149,7 +153,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 				if err != nil {
 					addCellIssue(spreadsheet.CellIssue{
 						RowNumber:    row.RowNumber,
-						ColumnNumber: spreadsheet.RepositoryColumnNumber + homeworkNumber,
+						ColumnNumber: table.RequiredColumnNumbers.Homeworks[homeworkNumber],
 						Comment:      err.Error(),
 						LogMessage: fmt.Sprintf(
 							"не удалось получить оценку из ревью PR %q для ДЗ %d: %v; текст ревью: %q",
