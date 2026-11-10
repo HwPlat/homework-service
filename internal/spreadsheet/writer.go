@@ -128,7 +128,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		}
 		return change, true
 	}
-	markCellChecked := func(rowNumber, columnNumber int) error {
+	markServiceCommentForRemoval := func(rowNumber, columnNumber int) error {
 		cell, err := excelize.CoordinatesToCellName(columnNumber, rowNumber)
 		if err != nil {
 			return fmt.Errorf("не удалось определить проверенную ячейку: %w", err)
@@ -146,22 +146,27 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 	// remove old service comments only from cells checked in this run
 	for _, row := range parsedTable.Rows {
-		if err := markCellChecked(row.RowNumber, parsedTable.RequiredColumnNumbers.StudentID); err != nil {
+		if err := markServiceCommentForRemoval(row.RowNumber, parsedTable.RequiredColumnNumbers.StudentID); err != nil {
 			return MergeResult{}, err
 		}
-		if err := markCellChecked(row.RowNumber, parsedTable.RequiredColumnNumbers.StudentName); err != nil {
+		if err := markServiceCommentForRemoval(row.RowNumber, parsedTable.RequiredColumnNumbers.StudentName); err != nil {
 			return MergeResult{}, err
+		}
+		for homeworkNumber := range row.GradedHomeworks {
+			if err := markServiceCommentForRemoval(row.RowNumber, parsedTable.RequiredColumnNumbers.Homeworks[homeworkNumber]); err != nil {
+				return MergeResult{}, err
+			}
 		}
 	}
 	for _, rowNumber := range checkedRepositoryRows {
-		if err := markCellChecked(rowNumber, parsedTable.RequiredColumnNumbers.Repository); err != nil {
+		if err := markServiceCommentForRemoval(rowNumber, parsedTable.RequiredColumnNumbers.Repository); err != nil {
 			return MergeResult{}, err
 		}
 	}
 
 	for _, result := range results {
 		columnNumber := parsedTable.RequiredColumnNumbers.Homeworks[result.HomeworkNumber]
-		if err := markCellChecked(result.RowNumber, columnNumber); err != nil {
+		if err := markServiceCommentForRemoval(result.RowNumber, columnNumber); err != nil {
 			return MergeResult{}, err
 		}
 		change, ok := addChange(result.RowNumber, columnNumber)
