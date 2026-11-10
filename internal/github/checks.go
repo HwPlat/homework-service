@@ -53,21 +53,15 @@ func (c *Client) IsGradeCheckSuccessfulOrMissing(ctx context.Context, repository
 		return false, fmt.Errorf("не удалось прочитать ответ GitHub с Checks: %w", err)
 	}
 
-	if len(response.CheckRuns) == 0 {
-		return true, nil
-	}
-
-	foundRequiredCheck := false
 	for _, checkRun := range response.CheckRuns {
 		if checkRun.Name != requiredCheckName && !strings.HasSuffix(checkRun.Name, " / "+requiredCheckName) {
 			continue
 		}
 
-		foundRequiredCheck = true
 		if checkRun.Status != "completed" || checkRun.Conclusion != "success" {
 			return false, nil
 		}
 	}
 
-	return foundRequiredCheck, nil
+	return true, nil
 }
