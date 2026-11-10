@@ -80,6 +80,8 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 					RowNumber:      row.RowNumber,
 					HomeworkNumber: homeworkNumber,
 					Value:          spreadsheet.EmptyValue,
+					UpdateLink:     true,
+					UpdateComment:  true,
 				})
 				continue
 			}
@@ -95,22 +97,17 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 				continue
 			}
 			if !checksSuccessful {
+				result.homeworkResults = append(result.homeworkResults, spreadsheet.HomeworkResult{
+					RowNumber:      row.RowNumber,
+					HomeworkNumber: homeworkNumber,
+					UpdateComment:  true,
+				})
 				continue
 			}
 
 			reviews, err := client.ListPullRequestReviews(ctx, row.GitHubRepository, strconv.Itoa(pullRequest.Number))
 			if err != nil {
-				addCellIssue(spreadsheet.CellIssue{
-					RowNumber:    row.RowNumber,
-					ColumnNumber: table.RequiredColumnNumbers.Homeworks[homeworkNumber],
-					Comment:      err.Error(),
-					LogMessage: fmt.Sprintf(
-						"не удалось получить список ревью PR %q для ДЗ %d: %v",
-						pullRequest.HTMLURL,
-						homeworkNumber,
-						err,
-					),
-				})
+				log.Printf("не удалось получить список ревью PR %q для ДЗ %d: %v", pullRequest.HTMLURL, homeworkNumber, err)
 				continue
 			}
 
@@ -122,7 +119,9 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 					HomeworkNumber: homeworkNumber,
 					Value:          spreadsheet.AwaitingReviewValue,
 					PullRequestURL: pullRequest.HTMLURL,
+					UpdateLink:     true,
 					Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
+					UpdateComment:  true,
 				})
 				continue
 			}
@@ -134,7 +133,9 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 					HomeworkNumber: homeworkNumber,
 					Value:          spreadsheet.AwaitingReviewValue,
 					PullRequestURL: pullRequest.HTMLURL,
+					UpdateLink:     true,
 					Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
+					UpdateComment:  true,
 				})
 				continue
 			}
@@ -146,6 +147,8 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 					HomeworkNumber: homeworkNumber,
 					Value:          spreadsheet.NeedsChangesValue,
 					PullRequestURL: pullRequest.HTMLURL,
+					UpdateLink:     true,
+					UpdateComment:  true,
 				})
 
 			case "APPROVED":
@@ -171,6 +174,8 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 					HomeworkNumber: homeworkNumber,
 					Value:          spreadsheet.GradeValue(grade),
 					PullRequestURL: pullRequest.HTMLURL,
+					UpdateLink:     true,
+					UpdateComment:  true,
 				})
 			}
 		}

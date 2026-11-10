@@ -40,7 +40,9 @@ type HomeworkResult struct {
 	HomeworkNumber int
 	Value          HomeworkValue
 	PullRequestURL string
+	UpdateLink     bool
 	Comment        string
+	UpdateComment  bool
 }
 
 type MergeResult struct {
@@ -166,17 +168,21 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 	for _, result := range results {
 		columnNumber := parsedTable.RequiredColumnNumbers.Homeworks[result.HomeworkNumber]
-		if err := markServiceCommentForRemoval(result.RowNumber, columnNumber); err != nil {
-			return MergeResult{}, err
+		if result.UpdateComment {
+			if err := markServiceCommentForRemoval(result.RowNumber, columnNumber); err != nil {
+				return MergeResult{}, err
+			}
 		}
 		change, ok := addChange(result.RowNumber, columnNumber)
 		if !ok {
 			continue
 		}
 		change.value = result.Value
-		change.link = result.PullRequestURL
-		change.updateLink = true
-		if result.Comment != "" {
+		if result.UpdateLink {
+			change.link = result.PullRequestURL
+			change.updateLink = true
+		}
+		if result.UpdateComment && result.Comment != "" {
 			change.comment = &excelize.Comment{Author: commentAuthor, Text: result.Comment}
 		}
 	}
@@ -334,6 +340,23 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 			continue
 		}
 		freshComments[cell] = comment
+		commentsChanged = true
+		hasChanges = true
+	}
+
+	for cell, comment := range freshComments {
+		if comment.Author != commentAuthor {
+			continue
+		}
+		_, rowNumber, err := excelize.CellNameToCoordinates(cell)
+		if err != nil {
+			return MergeResult{}, fmt.Errorf("не удалось определить строку комментария в ячейке %s: %w", cell, err)
+		}
+		emptyRow := rowNumber > len(freshRows) || strings.TrimSpace(strings.Join(freshRows[rowNumber-1], "")) == ""
+		if !emptyRow {
+			continue
+		}
+		delete(freshComments, cell)
 		commentsChanged = true
 		hasChanges = true
 	}
