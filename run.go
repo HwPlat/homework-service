@@ -8,6 +8,7 @@ import (
 
 	"github.com/HwPlat/homework-service/internal/config"
 	"github.com/HwPlat/homework-service/internal/github"
+	"github.com/HwPlat/homework-service/internal/kafka"
 	"github.com/HwPlat/homework-service/internal/spreadsheet"
 	"github.com/HwPlat/homework-service/internal/yandexdisk"
 	"github.com/joho/godotenv"
@@ -56,9 +57,57 @@ func run(ctx context.Context) error {
 	}
 	log.Printf("обработано строк студентов: %d", len(table.Rows))
 
-	// check students' homeworks
+	// initialize Kafka producer
+	producer, err := kafka.NewProducer(
+		cfg.Kafka.Brokers,
+		cfg.Kafka.Topic,
+	)
+	if err != nil {
+		return fmt.Errorf("не удалось создать Kafka producer: %w", err)
+	}
+	defer func() {
+		if err := producer.Close(); err != nil {
+			log.Printf("%v", err)
+		}
+	}()
+
+	// initialize Kafka consumer
+	consumer, err := kafka.NewConsumer(
+		cfg.Kafka.Brokers,
+		cfg.Kafka.ResultTopic,
+		cfg.Kafka.GroupID,
+	)
+	if err != nil {
+		return fmt.Errorf("не удалось создать Kafka consumer: %w", err)
+	}
+	defer func() {
+		if err := consumer.Close(); err != nil {
+			log.Printf("%v", err)
+		}
+	}()
+
+	// create github client
 	githubClient := github.NewClient(githubToken)
-	checkResult := checkHomeworks(ctx, githubClient, table, cfg)
+
+	// check students' homeworks
+	checkResult := checkHomeworks(ctx, githubClient, table, producer, cfg)
+
+	// read and process Kafka results
+	reviewResults, messages, err := readAIReviewResults(ctx, consumer)
+	if err != nil {
+		return fmt.Errorf("не удалось прочитать результаты ревью ИИ-агента: %w", err)
+	}
+
+	// compare AI rewiever results with results in table from github and log conflicts
+	homeworkResults, conflicts := compareReviews(
+		table,
+		checkResult.homeworkResults,
+		reviewResults,
+		cfg.HomeworkCount,
+	)
+	for _, conflict := range conflicts {
+		log.Printf("расхождение результатов ревью: %s", conflict)
+	}
 
 	// upload table to disk
 	log.Printf("таблица повторно скачивается перед объединением изменений")
@@ -67,7 +116,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("не удалось повторно скачать таблицу: %w", err)
 	}
 
-	mergeResult, err := spreadsheet.Merge(data, freshData, table, cfg.YandexDisk.SheetName, cfg.HomeworkCount, checkResult.checkedRepositoryRows, checkResult.homeworkResults, checkResult.cellIssues)
+	mergeResult, err := spreadsheet.Merge(data, freshData, table, cfg.YandexDisk.SheetName, cfg.HomeworkCount, checkResult.checkedRepositoryRows, homeworkResults, checkResult.cellIssues)
 	if err != nil {
 		return fmt.Errorf("не удалось объединить изменения таблицы: %w", err)
 	}
@@ -76,6 +125,11 @@ func run(ctx context.Context) error {
 	}
 	if !mergeResult.HasChanges {
 		log.Printf("таблица не изменилась, загрузка не требуется")
+		if len(messages) > 0 {
+			if err := consumer.Commit(ctx, messages...); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	updatedData := mergeResult.Data
@@ -92,6 +146,13 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("не удалось загрузить обновлённую таблицу: %w", err)
 	}
 	log.Printf("обновлённая таблица загружена в %s", cfg.YandexDisk.TablePath)
+
+	// commit offsets of processed Kafka messages
+	if len(messages) > 0 {
+		if err := consumer.Commit(ctx, messages...); err != nil {
+			return err
+		}
+	}
 
 	return nil
 }

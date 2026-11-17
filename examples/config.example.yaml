@@ -6,4 +6,11 @@ github:
   teacher_logins:
     - "teacher-login"
 
+kafka:
+  brokers:
+    - "localhost:9092"
+  topic: "go-messages"
+  result_topic: "go-messages.results"
+  group_id: "homework-service"
+
 homework_count: 3
