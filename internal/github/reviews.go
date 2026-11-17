@@ -95,6 +95,10 @@ func ExtractGrade(body string) (int, error) {
 		return 0, fmt.Errorf("не удалось преобразовать оценку %q в число: %w", match[1], err)
 	}
 
+	if grade < 1 {
+		return 0, fmt.Errorf("оценка %d должна быть не меньше 1", grade)
+	}
+
 	maxGrade, err := strconv.Atoi(match[2])
 	if err != nil {
 		return 0, fmt.Errorf("не удалось преобразовать максимальную оценку %q в число: %w", match[2], err)
