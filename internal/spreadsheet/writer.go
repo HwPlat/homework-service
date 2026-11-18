@@ -3,6 +3,7 @@ package spreadsheet
 import (
 	"bytes"
 	"fmt"
+	"log"
 	"reflect"
 	"regexp"
 	"sort"
@@ -321,6 +322,17 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		} else if change.removeComment {
 			delete(freshComments, freshCell)
 			commentsChanged = true
+		}
+		if freshState.value != desiredState.value {
+			for homeworkNumber, columnNumber := range parsedTable.RequiredColumnNumbers.Homeworks {
+				if columnNumber == key.columnNumber {
+					log.Printf(
+						"изменено значение ДЗ в файле: student_id=%d, ДЗ %d: %q → %q",
+						key.studentID, homeworkNumber, freshState.value, desiredState.value,
+					)
+					break
+				}
+			}
 		}
 		hasChanges = true
 	}
