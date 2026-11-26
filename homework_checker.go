@@ -15,7 +15,6 @@ import (
 )
 
 const commentsReviewMode = "comments"
-const tasksURL = "github.com/vacmannnn/go-courses/tree/main/tasks"
 
 type homeworkCheckResult struct {
 	homeworkResults       []spreadsheet.HomeworkResult
@@ -136,7 +135,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 						},
 					},
 					Mode:     commentsReviewMode,
-					TasksURL: tasksURL,
+					TasksURL: cfg.Review.TasksURL,
 				}
 
 				value, err := json.Marshal(request)
@@ -193,7 +192,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 						},
 					},
 					Mode:     commentsReviewMode,
-					TasksURL: tasksURL,
+					TasksURL: cfg.Review.TasksURL,
 				}
 
 				value, err := json.Marshal(request)

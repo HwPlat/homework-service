@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -12,6 +13,7 @@ type Config struct {
 	YandexDisk    YandexDisk `yaml:"yandex_disk"`
 	GitHub        GitHub     `yaml:"github"`
 	Kafka         Kafka      `yaml:"kafka"`
+	Review        Review     `yaml:"review"`
 	HomeworkCount int        `yaml:"homework_count"`
 }
 
@@ -29,6 +31,10 @@ type Kafka struct {
 	Topic       string   `yaml:"topic"`
 	ResultTopic string   `yaml:"result_topic"`
 	GroupID     string   `yaml:"group_id"`
+}
+
+type Review struct {
+	TasksURL string `yaml:"tasks_url"`
 }
 
 func Load(path string) (Config, error) {
@@ -52,6 +58,15 @@ func Load(path string) (Config, error) {
 
 	if cfg.HomeworkCount <= 0 {
 		return Config{}, fmt.Errorf("homework_count должен быть больше нуля")
+	}
+
+	cfg.Review.TasksURL = strings.TrimSpace(cfg.Review.TasksURL)
+	if cfg.Review.TasksURL == "" {
+		return Config{}, fmt.Errorf("не задана ссылка на условия заданий")
+	}
+	tasksURL, err := url.Parse(cfg.Review.TasksURL)
+	if err != nil || (tasksURL.Scheme != "https" && tasksURL.Scheme != "http") || tasksURL.Host != "github.com" {
+		return Config{}, fmt.Errorf("ссылка на условия заданий должна вести на GitHub и начинаться с http:// или https://")
 	}
 
 	if len(cfg.Kafka.Brokers) == 0 {
