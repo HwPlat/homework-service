@@ -113,45 +113,6 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 				continue
 			}
 
-			// if the cell is empty -> set "Awaiting Review" status
-			// and send review request to AI-reviewer
-			if producer != nil && row.HomeworkValues[homeworkNumber] == "" {
-				result.homeworkResults = append(result.homeworkResults, spreadsheet.HomeworkResult{
-					RowNumber:      row.RowNumber,
-					HomeworkNumber: homeworkNumber,
-					Value:          spreadsheet.AwaitingReviewValue,
-					PullRequestURL: pullRequest.HTMLURL,
-					UpdateLink:     true,
-					Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
-					UpdateComment:  true,
-				})
-
-				request := kafka.ReviewRequest{
-					PullRequests: []kafka.PullRequest{
-						{
-							StudentID:      row.StudentID,
-							URL:            pullRequest.HTMLURL,
-							HomeworkNumber: homeworkNumber,
-						},
-					},
-					Mode:     commentsReviewMode,
-					TasksURL: cfg.TasksURL,
-				}
-
-				value, err := json.Marshal(request)
-				if err != nil {
-					log.Printf("не удалось сформировать запрос на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
-					continue
-				}
-
-				key := []byte(pullRequest.HTMLURL)
-				if err := producer.Send(ctx, key, value); err != nil {
-					log.Printf("не удалось отправить запрос на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
-					continue
-				}
-				log.Printf("запрос на ревью отправлен: student_id=%d, ДЗ %d, PR=%s", row.StudentID, homeworkNumber, pullRequest.HTMLURL)
-			}
-
 			// list PR's reviews and find the latest review
 			// only APPROVED and CHANGES_REQUESTED from configured teachers count
 			reviewsList, err := client.ListPullRequestReviews(ctx, row.GitHubRepository, strconv.Itoa(pullRequest.Number))
@@ -161,20 +122,11 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 			}
 
 			review, found := github.FindLatestTeacherReview(reviewsList, cfg.GitHub.TeacherLogins)
-			// no reviews found -> skip the cell, it is stil on review
+			// no review found -> set AwaitingReviewValue,
+			// then, if request hasn't been sent yet (the cell is empty),
+			// send review request to AI-reviewer, if possible
 			if !found {
-				continue
-			}
-
-			// if there are new changes after CHANGES_REQUESTED -> set "Awaiting Review" status
-			// and send to AI-reviewer again
-			if producer != nil && review.State == "CHANGES_REQUESTED" && review.CommitID != pullRequest.Head.SHA {
-				// if cell status is Awaiting review we do not send it again
-				if row.HomeworkValues[homeworkNumber] == string(spreadsheet.AwaitingReviewValue) {
-					continue
-				}
-
-				result.homeworkResults = append(result.homeworkResults, spreadsheet.HomeworkResult{
+				homeworkResult := spreadsheet.HomeworkResult{
 					RowNumber:      row.RowNumber,
 					HomeworkNumber: homeworkNumber,
 					Value:          spreadsheet.AwaitingReviewValue,
@@ -182,44 +134,65 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 					UpdateLink:     true,
 					Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
 					UpdateComment:  true,
-				})
-
-				request := kafka.ReviewRequest{
-					PullRequests: []kafka.PullRequest{
-						{
-							StudentID:      row.StudentID,
-							URL:            pullRequest.HTMLURL,
-							HomeworkNumber: homeworkNumber,
-						},
-					},
-					Mode:     commentsReviewMode,
-					TasksURL: cfg.TasksURL,
 				}
 
-				value, err := json.Marshal(request)
-				if err != nil {
-					log.Printf("не удалось сформировать запрос на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
-					continue
-				}
+				result.homeworkResults = append(result.homeworkResults, homeworkResult)
 
-				key := []byte(pullRequest.HTMLURL)
-				if err := producer.Send(ctx, key, value); err != nil {
-					log.Printf("не удалось отправить запрос на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
-					continue
+				if producer != nil && row.HomeworkValues[homeworkNumber] == "" {
+					err := sendForAIreview(ctx, producer, row, pullRequest, homeworkNumber, cfg.TasksURL)
+					if err != nil {
+						log.Printf("ошибка отправки на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
+						continue
+					}
+
+					log.Printf("запрос на ревью отправлен: student_id=%d, ДЗ %d, PR=%s", row.StudentID, homeworkNumber, pullRequest.HTMLURL)
 				}
-				log.Printf("повторный запрос на ревью отправлен: student_id=%d, ДЗ %d, PR=%s", row.StudentID, homeworkNumber, pullRequest.HTMLURL)
 
 				continue
 			}
 
 			switch review.State {
+			// if there are new changes after CHANGES_REQUESTED
+			// and latest cell value is not AwaitingReviewValue -> set AwaitingReviewValue
+			// and send review request to AI-reviewer, if possible
 			case "CHANGES_REQUESTED":
-				result.homeworkResults = append(result.homeworkResults, spreadsheet.HomeworkResult{
-					RowNumber:      row.RowNumber,
-					HomeworkNumber: homeworkNumber,
-					Value:          spreadsheet.NeedsChangesValue,
-					UpdateComment:  true,
-				})
+				if review.CommitID != pullRequest.Head.SHA {
+					if row.HomeworkValues[homeworkNumber] != string(spreadsheet.AwaitingReviewValue) {
+						homeworkResult := spreadsheet.HomeworkResult{
+							RowNumber:      row.RowNumber,
+							HomeworkNumber: homeworkNumber,
+							Value:          spreadsheet.AwaitingReviewValue,
+							PullRequestURL: pullRequest.HTMLURL,
+							UpdateLink:     true,
+							Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
+							UpdateComment:  true,
+						}
+						result.homeworkResults = append(result.homeworkResults, homeworkResult)
+
+						if producer != nil {
+							err := sendForAIreview(ctx, producer, row, pullRequest, homeworkNumber, cfg.TasksURL)
+							if err != nil {
+								log.Printf("ошибка отправки на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
+								continue
+							}
+
+							log.Printf("повторный запрос на ревью отправлен: student_id=%d, ДЗ %d, PR=%s", row.StudentID, homeworkNumber, pullRequest.HTMLURL)
+						}
+					}
+				} else {
+					// if there are no new changes after CHANGES_REQUESTED
+					// and latest cell value is not NeedsChangesValue -> set NeedsChangesValue
+					if row.HomeworkValues[homeworkNumber] != string(spreadsheet.NeedsChangesValue) {
+						homeworkResult := spreadsheet.HomeworkResult{
+							RowNumber:      row.RowNumber,
+							HomeworkNumber: homeworkNumber,
+							Value:          spreadsheet.NeedsChangesValue,
+							PullRequestURL: pullRequest.HTMLURL,
+							UpdateLink:     true,
+						}
+						result.homeworkResults = append(result.homeworkResults, homeworkResult)
+					}
+				}
 
 			case "APPROVED":
 				grade, err := github.ExtractGrade(review.Body)
@@ -243,6 +216,8 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 					RowNumber:      row.RowNumber,
 					HomeworkNumber: homeworkNumber,
 					Value:          spreadsheet.GradeValue(grade),
+					PullRequestURL: pullRequest.HTMLURL,
+					UpdateLink:     true,
 					UpdateComment:  true,
 				})
 			}
@@ -252,6 +227,34 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 	log.Printf("проверка репозиториев GitHub завершена")
 
 	return result
+}
+
+func sendForAIreview(ctx context.Context, producer *kafka.Producer, row spreadsheet.Row,
+	pullRequest github.PullRequest, homeworkNumber int, tasksURL string) error {
+
+	request := kafka.ReviewRequest{
+		PullRequests: []kafka.PullRequest{
+			{
+				StudentID:      row.StudentID,
+				URL:            pullRequest.HTMLURL,
+				HomeworkNumber: homeworkNumber,
+			},
+		},
+		Mode:     commentsReviewMode,
+		TasksURL: tasksURL,
+	}
+
+	value, err := json.Marshal(request)
+	if err != nil {
+		return fmt.Errorf("не удалось сформировать запрос на ревью: %w", err)
+	}
+
+	key := []byte(pullRequest.HTMLURL)
+	if err := producer.Send(ctx, key, value); err != nil {
+		return fmt.Errorf("не удалось отправить запрос на ревью: %w", err)
+	}
+
+	return nil
 }
 
 func logCellIssue(issue spreadsheet.CellIssue) {
