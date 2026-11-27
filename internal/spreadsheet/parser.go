@@ -78,7 +78,8 @@ func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnN
 		cells := rows[i]
 		rowNumber := i + 2
 
-		if len(cells) == 0 {
+		// skip empty rows
+		if strings.TrimSpace(strings.Join(cells, "")) == "" {
 			continue
 		}
 

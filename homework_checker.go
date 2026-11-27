@@ -135,7 +135,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 						},
 					},
 					Mode:     commentsReviewMode,
-					TasksURL: cfg.Review.TasksURL,
+					TasksURL: cfg.TasksURL,
 				}
 
 				value, err := json.Marshal(request)
@@ -192,7 +192,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 						},
 					},
 					Mode:     commentsReviewMode,
-					TasksURL: cfg.Review.TasksURL,
+					TasksURL: cfg.TasksURL,
 				}
 
 				value, err := json.Marshal(request)
@@ -247,7 +247,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		}
 	}
 
-	log.Printf("проверка репозиториев GitHub завершена: обработано студентов — %d/%d, результатов ДЗ — %d, ошибок в ячейках — %d", len(table.Rows), len(table.Rows), len(result.homeworkResults), len(result.cellIssues))
+	log.Printf("проверка репозиториев GitHub завершена: ошибок в ячейках — %d", len(result.cellIssues))
 
 	return result
 }

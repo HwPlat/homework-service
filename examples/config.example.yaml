@@ -13,7 +13,6 @@ kafka:
   result_topic: "go-messages.results"
   group_id: "homework-service"
 
-review:
-  tasks_url: "https://github.com/owner/repo/tree/branch/path/to/tasks"
+tasks_url: "https://github.com/owner/repo/tree/branch/path/to/tasks"
 
 homework_count: 3
