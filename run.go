@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	"github.com/HwPlat/homework-service/internal/config"
 	"github.com/HwPlat/homework-service/internal/github"
@@ -12,6 +14,7 @@ import (
 	"github.com/HwPlat/homework-service/internal/spreadsheet"
 	"github.com/HwPlat/homework-service/internal/yandexdisk"
 	"github.com/joho/godotenv"
+	kafkago "github.com/segmentio/kafka-go"
 )
 
 func run(ctx context.Context) error {
@@ -19,6 +22,30 @@ func run(ctx context.Context) error {
 	cfg, err := config.Load("config.yaml")
 	if err != nil {
 		return err
+	}
+
+	// check Kafka connection before processing the table
+	var connectionErrors []error
+	connected := false
+	for _, broker := range cfg.Kafka.Brokers {
+		dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		conn, err := kafkago.DialContext(dialCtx, "tcp", broker)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			connectionErrors = append(connectionErrors, fmt.Errorf("%s: %w", broker, err))
+			continue
+		}
+		if err := conn.Close(); err != nil {
+			log.Printf("не удалось закрыть проверочное соединение Kafka: %v", err)
+		}
+		connected = true
+		break
+	}
+	if !connected {
+		log.Printf("Kafka недоступна, продолжается работу только с GitHub: %v", errors.Join(connectionErrors...))
 	}
 
 	// load .env
@@ -57,34 +84,38 @@ func run(ctx context.Context) error {
 	}
 	log.Printf("обработано строк студентов: %d", len(table.Rows))
 
-	// initialize Kafka producer
-	producer, err := kafka.NewProducer(
-		cfg.Kafka.Brokers,
-		cfg.Kafka.Topic,
-	)
-	if err != nil {
-		return fmt.Errorf("не удалось создать Kafka producer: %w", err)
-	}
-	defer func() {
-		if err := producer.Close(); err != nil {
-			log.Printf("%v", err)
+	// initialize Kafka producer and consumer
+	var producer *kafka.Producer
+	var consumer *kafka.Consumer
+	if connected {
+		producer, err = kafka.NewProducer(
+			cfg.Kafka.Brokers,
+			cfg.Kafka.Topic,
+		)
+		if err != nil {
+			return fmt.Errorf("не удалось создать Kafka producer: %w", err)
 		}
-	}()
+		defer func() {
+			if err := producer.Close(); err != nil {
+				log.Printf("%v", err)
+			}
+		}()
 
-	// initialize Kafka consumer
-	consumer, err := kafka.NewConsumer(
-		cfg.Kafka.Brokers,
-		cfg.Kafka.ResultTopic,
-		cfg.Kafka.GroupID,
-	)
-	if err != nil {
-		return fmt.Errorf("не удалось создать Kafka consumer: %w", err)
-	}
-	defer func() {
-		if err := consumer.Close(); err != nil {
-			log.Printf("%v", err)
+		consumer, err = kafka.NewConsumer(
+			cfg.Kafka.Brokers,
+			cfg.Kafka.ResultTopic,
+			cfg.Kafka.GroupID,
+		)
+		if err != nil {
+			return fmt.Errorf("не удалось создать Kafka consumer: %w", err)
 		}
-	}()
+		defer func() {
+			if err := consumer.Close(); err != nil {
+				log.Printf("%v", err)
+			}
+		}()
+
+	}
 
 	// create github client
 	githubClient := github.NewClient(githubToken)
@@ -93,9 +124,18 @@ func run(ctx context.Context) error {
 	checkResult := checkHomeworks(ctx, githubClient, table, producer, cfg)
 
 	// read and process Kafka results
-	reviewResults, messages, err := readAIReviewResults(ctx, consumer)
-	if err != nil {
-		return fmt.Errorf("не удалось прочитать результаты ревью ИИ-агента: %w", err)
+	var reviewResults []kafka.ReviewResult
+	var messages []kafkago.Message
+	if consumer != nil {
+		reviewResults, messages, err = readAIReviewResults(ctx, consumer)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			log.Printf("не удалось прочитать результаты Kafka, используются только данные GitHub: %v", err)
+			reviewResults = nil
+			messages = nil
+		}
 	}
 
 	// compare AI rewiever results with results in table from github and log conflicts

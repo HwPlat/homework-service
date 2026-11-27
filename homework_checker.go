@@ -115,7 +115,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 
 			// if the cell is empty -> set "Awaiting Review" status
 			// and send review request to AI-reviewer
-			if row.HomeworkValues[homeworkNumber] == "" {
+			if producer != nil && row.HomeworkValues[homeworkNumber] == "" {
 				result.homeworkResults = append(result.homeworkResults, spreadsheet.HomeworkResult{
 					RowNumber:      row.RowNumber,
 					HomeworkNumber: homeworkNumber,
@@ -167,7 +167,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 
 			// if there are new changes after CHANGES_REQUESTED -> set "Awaiting Review" status
 			// and send to AI-reviewer again
-			if review.State == "CHANGES_REQUESTED" && review.CommitID != pullRequest.Head.SHA {
+			if producer != nil && review.State == "CHANGES_REQUESTED" && review.CommitID != pullRequest.Head.SHA {
 				// if cell status is Awaiting review we do not send it again
 				if row.HomeworkValues[homeworkNumber] == string(spreadsheet.AwaitingReviewValue) {
 					continue

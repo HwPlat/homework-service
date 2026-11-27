@@ -82,7 +82,8 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 			HomeworkNumber: aiResult.HomeworkNumber,
 		}]
 
-		// if there is no result for cell we compare it to the current cell value
+		// if GitHub has no planned change for this cell,
+		// compare the Kafka result with its original (table) value
 		if !exists {
 			currentValue := row.HomeworkValues[aiResult.HomeworkNumber]
 
