@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log"
 	"time"
 
 	"github.com/HwPlat/homework-service/internal/kafka"
@@ -32,7 +32,12 @@ func readAIReviewResults(ctx context.Context, consumer *kafka.Consumer) ([]kafka
 
 		var result kafka.ReviewResult
 		if err := json.Unmarshal(message.Value, &result); err != nil {
-			return nil, nil, fmt.Errorf("не удалось разобрать результат ревью Kafka (топик %q, партиция %d, offset %d): %w", message.Topic, message.Partition, message.Offset, err)
+			log.Printf(
+				"результат Kafka пропущен: топик=%s, партиция=%d, offset=%d — некорректный JSON: %v",
+				message.Topic, message.Partition, message.Offset, err,
+			)
+			messages = append(messages, message)
+			continue
 		}
 
 		results = append(results, result)
