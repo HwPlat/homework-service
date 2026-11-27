@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"strconv"
 
 	"github.com/HwPlat/homework-service/internal/kafka"
@@ -33,18 +33,15 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 	for _, aiResult := range aiResults {
 		row, exists := studentIDToRow[aiResult.StudentID]
 		if !exists {
-			log.Printf(
-				"результат Kafka пропущен: student_id=%d, ДЗ %d — студент не найден",
-				aiResult.StudentID,
-				aiResult.HomeworkNumber)
+			slog.Warn("результат Kafka пропущен: студент не найден",
+				"student_id", aiResult.StudentID, "homework", aiResult.HomeworkNumber)
 			continue
 		}
 
 		if aiResult.HomeworkNumber <= 0 || aiResult.HomeworkNumber > homeworkCount {
-			log.Printf(
-				"результат Kafka пропущен: student_id=%d, ДЗ %d — некорректный номер ДЗ",
-				aiResult.StudentID,
-				aiResult.HomeworkNumber,
+			slog.Warn(
+				"результат Kafka пропущен: некорректный номер ДЗ",
+				"student_id", aiResult.StudentID, "homework", aiResult.HomeworkNumber,
 			)
 			continue
 		}
@@ -54,11 +51,9 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 		switch aiResult.Event {
 		case "APPROVE":
 			if aiResult.Grade < 1 {
-				log.Printf(
-					"результат Kafka пропущен: student_id=%d, ДЗ %d — оценка %d должна быть не меньше 1",
-					aiResult.StudentID,
-					aiResult.HomeworkNumber,
-					aiResult.Grade,
+				slog.Warn(
+					"результат Kafka пропущен: оценка должна быть не меньше 1",
+					"student_id", aiResult.StudentID, "homework", aiResult.HomeworkNumber, "grade", aiResult.Grade,
 				)
 				continue
 			}
@@ -68,11 +63,9 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 			aiValue = spreadsheet.NeedsChangesValue
 			aiText = string(spreadsheet.NeedsChangesValue)
 		default:
-			log.Printf(
-				"результат Kafka пропущен: student_id=%d, ДЗ %d — неизвестное событие %q",
-				aiResult.StudentID,
-				aiResult.HomeworkNumber,
-				aiResult.Event,
+			slog.Warn(
+				"результат Kafka пропущен: неизвестное событие",
+				"student_id", aiResult.StudentID, "homework", aiResult.HomeworkNumber, "event", aiResult.Event,
 			)
 			continue
 		}

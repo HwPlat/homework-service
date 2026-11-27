@@ -3,7 +3,7 @@ package spreadsheet
 import (
 	"bytes"
 	"fmt"
-	"log"
+	"log/slog"
 	"reflect"
 	"regexp"
 	"sort"
@@ -326,9 +326,10 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		if freshState.value != desiredState.value {
 			for homeworkNumber, columnNumber := range parsedTable.RequiredColumnNumbers.Homeworks {
 				if columnNumber == key.columnNumber {
-					log.Printf(
-						"изменено значение ДЗ в файле: student_id=%d, ДЗ %d: %q → %q",
-						key.studentID, homeworkNumber, freshState.value, desiredState.value,
+					slog.Info(
+						"изменено значение ДЗ в файле",
+						"student_id", key.studentID, "homework", homeworkNumber,
+						"old_value", freshState.value, "new_value", desiredState.value,
 					)
 					break
 				}

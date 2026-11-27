@@ -16,3 +16,5 @@ kafka:
 tasks_url: "https://github.com/owner/repo/tree/branch/path/to/tasks"
 
 homework_count: 3
+
+log_level: "info" # debug, info, warn, error

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -36,7 +36,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		logCellIssue(issue)
 	}
 
-	log.Printf("начата проверка репозиториев GitHub")
+	slog.Info("начата проверка репозиториев GitHub")
 
 	for _, row := range table.Rows {
 		// skip students whose all homeworks are already graded
@@ -66,7 +66,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		for _, pullRequest := range pullRequests {
 			homeworkNumber, err := github.ExtractHomeworkNumber(pullRequest.Title, cfg.HomeworkCount)
 			if err != nil {
-				log.Printf("PR пропущен: student_id=%d, PR=%s — %v", row.StudentID, pullRequest.HTMLURL, err)
+				slog.Warn("PR пропущен", "student_id", row.StudentID, "pr", pullRequest.HTMLURL, "err", err)
 				continue
 			}
 
@@ -100,11 +100,12 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 			// check github checks
 			checksSuccessful, err := client.IsGradeCheckSuccessfulOrMissing(ctx, row.GitHubRepository, pullRequest.Head.SHA)
 			if err != nil {
-				log.Printf(
-					"не удалось получить GitHub Checks для PR %q, ДЗ %d: %v",
-					pullRequest.HTMLURL,
-					homeworkNumber,
-					err,
+				slog.Error(
+					"не удалось получить GitHub Checks",
+					"student_id", row.StudentID,
+					"homework", homeworkNumber,
+					"pr", pullRequest.HTMLURL,
+					"err", err,
 				)
 				continue
 			}
@@ -117,7 +118,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 			// only APPROVED and CHANGES_REQUESTED from configured teachers count
 			reviewsList, err := client.ListPullRequestReviews(ctx, row.GitHubRepository, strconv.Itoa(pullRequest.Number))
 			if err != nil {
-				log.Printf("не удалось получить список ревью PR %q для ДЗ %d: %v", pullRequest.HTMLURL, homeworkNumber, err)
+				slog.Error("не удалось получить список ревью PR", "student_id", row.StudentID, "homework", homeworkNumber, "pr", pullRequest.HTMLURL, "err", err)
 				continue
 			}
 
@@ -141,11 +142,11 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 				if producer != nil && row.HomeworkValues[homeworkNumber] == "" {
 					err := sendForAIreview(ctx, producer, row, pullRequest, homeworkNumber, cfg.TasksURL)
 					if err != nil {
-						log.Printf("ошибка отправки на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
+						slog.Error("ошибка отправки на ревью", "student_id", row.StudentID, "homework", homeworkNumber, "pr", pullRequest.HTMLURL, "err", err)
 						continue
 					}
 
-					log.Printf("запрос на ревью отправлен: student_id=%d, ДЗ %d, PR=%s", row.StudentID, homeworkNumber, pullRequest.HTMLURL)
+					slog.Info("запрос на ревью отправлен", "student_id", row.StudentID, "homework", homeworkNumber, "pr", pullRequest.HTMLURL)
 				}
 
 				continue
@@ -172,11 +173,11 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 						if producer != nil {
 							err := sendForAIreview(ctx, producer, row, pullRequest, homeworkNumber, cfg.TasksURL)
 							if err != nil {
-								log.Printf("ошибка отправки на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
+								slog.Error("ошибка отправки на ревью", "student_id", row.StudentID, "homework", homeworkNumber, "pr", pullRequest.HTMLURL, "err", err)
 								continue
 							}
 
-							log.Printf("повторный запрос на ревью отправлен: student_id=%d, ДЗ %d, PR=%s", row.StudentID, homeworkNumber, pullRequest.HTMLURL)
+							slog.Info("повторный запрос на ревью отправлен", "student_id", row.StudentID, "homework", homeworkNumber, "pr", pullRequest.HTMLURL)
 						}
 					}
 				} else {
@@ -224,7 +225,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		}
 	}
 
-	log.Printf("проверка репозиториев GitHub завершена")
+	slog.Info("проверка репозиториев GitHub завершена")
 
 	return result
 }
@@ -263,5 +264,5 @@ func logCellIssue(issue spreadsheet.CellIssue) {
 		logMessage = issue.LogMessage
 	}
 
-	log.Printf("ошибка в таблице: строка %d, столбец %d: %s", issue.RowNumber, issue.ColumnNumber, logMessage)
+	slog.Error("ошибка в ячейке таблицы", "row", issue.RowNumber, "column", issue.ColumnNumber, "details", logMessage)
 }

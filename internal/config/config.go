@@ -15,6 +15,7 @@ type Config struct {
 	Kafka         Kafka      `yaml:"kafka"`
 	TasksURL      string     `yaml:"tasks_url"`
 	HomeworkCount int        `yaml:"homework_count"`
+	LogLevel      string     `yaml:"log_level"`
 }
 
 type YandexDisk struct {

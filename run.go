@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/HwPlat/homework-service/internal/config"
@@ -24,33 +25,18 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	// check Kafka connection before processing the table
-	var connectionErrors []error
-	connected := false
-	for _, broker := range cfg.Kafka.Brokers {
-		dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		conn, err := kafkago.DialContext(dialCtx, "tcp", broker)
-		cancel()
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			connectionErrors = append(connectionErrors, fmt.Errorf("%s: %w", broker, err))
-			continue
-		}
-		if err := conn.Close(); err != nil {
-			log.Printf("не удалось закрыть проверочное соединение Kafka: %v", err)
-		}
-		connected = true
-		break
+	// configure the default logger using the level from the config
+	logLevel, err := parseLogLevel(cfg.LogLevel)
+	if err != nil {
+		return err
 	}
-	if !connected {
-		log.Printf("Kafka недоступна, продолжается работа только с GitHub: %v", errors.Join(connectionErrors...))
-	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: logLevel,
+	})))
 
 	// load .env
 	if err := godotenv.Load(); err != nil {
-		log.Printf("не удалось загрузить .env: %v", err)
+		slog.Warn("не удалось загрузить .env", "err", err)
 	}
 
 	// read required tokens
@@ -70,19 +56,43 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("таблица скачана из %s", cfg.YandexDisk.TablePath)
+	slog.Info("таблица скачана", "path", cfg.YandexDisk.TablePath)
 
 	const originalTablePath = "/tmp/homework-platform-original.xlsx"
 	if err := os.WriteFile(originalTablePath, data, 0o600); err != nil {
 		return fmt.Errorf("не удалось сохранить исходную таблицу: %w", err)
 	}
-	log.Printf("исходная таблица сохранена в %s", originalTablePath)
+	slog.Debug("исходная таблица сохранена локально", "path", originalTablePath)
 
 	table, err := spreadsheet.Parse(data, cfg.YandexDisk.SheetName, cfg.HomeworkCount)
 	if err != nil {
 		return err
 	}
-	log.Printf("из таблицы прочитано студентов: %d", len(table.Rows))
+	slog.Info("из таблицы прочитано студентов", "count", len(table.Rows))
+
+	// check Kafka connection before processing the table
+	var connectionErrors []error
+	connected := false
+	for _, broker := range cfg.Kafka.Brokers {
+		dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		conn, err := kafkago.DialContext(dialCtx, "tcp", broker)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			connectionErrors = append(connectionErrors, fmt.Errorf("%s: %w", broker, err))
+			continue
+		}
+		if err := conn.Close(); err != nil {
+			slog.Warn("не удалось закрыть проверочное соединение Kafka", "err", err)
+		}
+		connected = true
+		break
+	}
+	if !connected {
+		slog.Warn("Kafka недоступна, продолжается работа только с GitHub", "err", errors.Join(connectionErrors...))
+	}
 
 	// initialize Kafka producer and consumer
 	var producer *kafka.Producer
@@ -97,7 +107,7 @@ func run(ctx context.Context) error {
 		}
 		defer func() {
 			if err := producer.Close(); err != nil {
-				log.Printf("%v", err)
+				slog.Error("ошибка закрытия Kafka producer", "err", err)
 			}
 		}()
 
@@ -111,7 +121,7 @@ func run(ctx context.Context) error {
 		}
 		defer func() {
 			if err := consumer.Close(); err != nil {
-				log.Printf("%v", err)
+				slog.Error("ошибка закрытия Kafka consumer", "err", err)
 			}
 		}()
 
@@ -132,7 +142,7 @@ func run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			log.Printf("не удалось прочитать результаты Kafka, используются только данные GitHub: %v", err)
+			slog.Warn("не удалось прочитать результаты Kafka, используются только данные GitHub", "err", err)
 			reviewResults = nil
 			messages = nil
 		}
@@ -146,11 +156,11 @@ func run(ctx context.Context) error {
 		cfg.HomeworkCount,
 	)
 	for _, conflict := range conflicts {
-		log.Printf("расхождение результатов ревью: %s", conflict)
+		slog.Warn("расхождение результатов ревью", "details", conflict)
 	}
 
 	// upload table to disk
-	log.Printf("таблица повторно скачивается перед объединением изменений")
+	slog.Debug("таблица повторно скачивается перед объединением изменений")
 	freshData, err := yandexDiskClient.Download(ctx, cfg.YandexDisk.TablePath)
 	if err != nil {
 		return fmt.Errorf("не удалось повторно скачать таблицу: %w", err)
@@ -161,10 +171,10 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("не удалось объединить изменения таблицы: %w", err)
 	}
 	for _, conflict := range mergeResult.Conflicts {
-		log.Printf("изменение сервиса пропущено: %s", conflict)
+		slog.Warn("изменение сервиса пропущено", "details", conflict)
 	}
 	if !mergeResult.HasChanges {
-		log.Printf("таблица не изменилась, загрузка не требуется")
+		slog.Info("таблица не изменилась, загрузка не требуется")
 		if len(messages) > 0 {
 			if err := consumer.Commit(ctx, messages...); err != nil {
 				return err
@@ -173,19 +183,19 @@ func run(ctx context.Context) error {
 		return nil
 	}
 	updatedData := mergeResult.Data
-	log.Printf("изменения сервиса объединены со свежей таблицей")
+	slog.Debug("изменения сервиса объединены со свежей таблицей")
 
-	const outputPath = "/tmp/homework-platform-updated.xlsx"
-	if err := os.WriteFile(outputPath, updatedData, 0o600); err != nil {
+	const updatedTablePath = "/tmp/homework-platform-updated.xlsx"
+	if err := os.WriteFile(updatedTablePath, updatedData, 0o600); err != nil {
 		return fmt.Errorf("не удалось сохранить обновлённую таблицу: %w", err)
 	}
-	log.Printf("обновлённая таблица сохранена в %s", outputPath)
+	slog.Debug("обновлённая таблица сохранена локально", "path", updatedTablePath)
 
-	log.Printf("начата загрузка обновлённой таблицы в %s", cfg.YandexDisk.TablePath)
+	slog.Info("начата загрузка обновлённой таблицы", "path", cfg.YandexDisk.TablePath)
 	if err := yandexDiskClient.Upload(ctx, cfg.YandexDisk.TablePath, updatedData, true); err != nil {
 		return fmt.Errorf("не удалось загрузить обновлённую таблицу: %w", err)
 	}
-	log.Printf("обновлённая таблица загружена в %s", cfg.YandexDisk.TablePath)
+	slog.Info("обновлённая таблица загружена", "path", cfg.YandexDisk.TablePath)
 
 	// commit offsets of processed Kafka messages
 	if len(messages) > 0 {
@@ -195,4 +205,19 @@ func run(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func parseLogLevel(value string) (slog.Level, error) {
+	var logLevel slog.Level
+
+	if value == "" {
+		return slog.LevelInfo, nil
+	}
+
+	err := logLevel.UnmarshalText([]byte(strings.ToUpper(value)))
+	if err != nil {
+		return slog.LevelInfo, fmt.Errorf("invalid logger level %q: %w", value, err)
+	}
+
+	return logLevel, nil
 }
