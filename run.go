@@ -45,7 +45,7 @@ func run(ctx context.Context) error {
 		break
 	}
 	if !connected {
-		log.Printf("Kafka недоступна, продолжается работу только с GitHub: %v", errors.Join(connectionErrors...))
+		log.Printf("Kafka недоступна, продолжается работа только с GitHub: %v", errors.Join(connectionErrors...))
 	}
 
 	// load .env
@@ -82,7 +82,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("обработано строк студентов: %d", len(table.Rows))
+	log.Printf("из таблицы прочитано студентов: %d", len(table.Rows))
 
 	// initialize Kafka producer and consumer
 	var producer *kafka.Producer

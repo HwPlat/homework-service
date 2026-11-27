@@ -36,7 +36,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		logCellIssue(issue)
 	}
 
-	log.Printf("начата проверка репозиториев GitHub: %d", len(table.Rows))
+	log.Printf("начата проверка репозиториев GitHub")
 
 	for _, row := range table.Rows {
 		// skip students whose all homeworks are already graded
@@ -66,7 +66,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		for _, pullRequest := range pullRequests {
 			homeworkNumber, err := github.ExtractHomeworkNumber(pullRequest.Title, cfg.HomeworkCount)
 			if err != nil {
-				log.Printf("ошибка PR %q: %v", pullRequest.HTMLURL, err)
+				log.Printf("PR пропущен: student_id=%d, PR=%s — %v", row.StudentID, pullRequest.HTMLURL, err)
 				continue
 			}
 
@@ -140,15 +140,16 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 
 				value, err := json.Marshal(request)
 				if err != nil {
-					log.Printf("не удалось сформировать запрос на ревью PR %q: %v", pullRequest.HTMLURL, err)
+					log.Printf("не удалось сформировать запрос на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
 					continue
 				}
 
 				key := []byte(pullRequest.HTMLURL)
 				if err := producer.Send(ctx, key, value); err != nil {
-					log.Printf("не удалось отправить PR %q на ревью: %v", pullRequest.HTMLURL, err)
+					log.Printf("не удалось отправить запрос на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
 					continue
 				}
+				log.Printf("запрос на ревью отправлен: student_id=%d, ДЗ %d, PR=%s", row.StudentID, homeworkNumber, pullRequest.HTMLURL)
 			}
 
 			// list PR's reviews and find the latest review
@@ -197,15 +198,16 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 
 				value, err := json.Marshal(request)
 				if err != nil {
-					log.Printf("не удалось сформировать запрос на ревью PR %q: %v", pullRequest.HTMLURL, err)
+					log.Printf("не удалось сформировать запрос на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
 					continue
 				}
 
 				key := []byte(pullRequest.HTMLURL)
 				if err := producer.Send(ctx, key, value); err != nil {
-					log.Printf("не удалось отправить PR %q на ревью: %v", pullRequest.HTMLURL, err)
+					log.Printf("не удалось отправить запрос на ревью: student_id=%d, ДЗ %d, PR=%s — %v", row.StudentID, homeworkNumber, pullRequest.HTMLURL, err)
 					continue
 				}
+				log.Printf("повторный запрос на ревью отправлен: student_id=%d, ДЗ %d, PR=%s", row.StudentID, homeworkNumber, pullRequest.HTMLURL)
 
 				continue
 			}
@@ -247,7 +249,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		}
 	}
 
-	log.Printf("проверка репозиториев GitHub завершена: ошибок в ячейках — %d", len(result.cellIssues))
+	log.Printf("проверка репозиториев GitHub завершена")
 
 	return result
 }
