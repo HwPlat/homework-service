@@ -1,21 +1,16 @@
-package spreadsheet
+package excel
+
+import "github.com/HwPlat/homework-service/internal/dto"
 
 const (
-	StudentIDHeader   = "student_id"
-	StudentNameHeader = "ФИО"
-	RepositoryHeader  = "Репозиторий"
+	studentIDHeader   = "student_id"
+	studentNameHeader = "ФИО"
+	repositoryHeader  = "Репозиторий"
 )
 
-// required columns numbers
-type RequiredColumnNumbers struct {
-	StudentID   int
-	StudentName int
-	Repository  int
-	Homeworks   map[int]int
-}
-
 // find the required column in the new table by its column number in the old table
-func (newColumnNumbers RequiredColumnNumbers) correspondingColumn(oldColumnNumbers RequiredColumnNumbers, oldColumnNumber int) (int, bool) {
+func correspondingColumn(oldColumnNumbers dto.RequiredColumnNumbers,
+	newColumnNumbers dto.RequiredColumnNumbers, oldColumnNumber int) (int, bool) {
 	switch oldColumnNumber {
 	case oldColumnNumbers.StudentID:
 		return newColumnNumbers.StudentID, true

@@ -9,7 +9,7 @@ GO_FILES := $(shell find . -type f -name '*.go')
 .PHONY: run fmt fmt-check lint vet test build ci
 
 run: ## Download the homework table and start the application
-	GOCACHE=$(GOCACHE) go run .
+	GOCACHE=$(GOCACHE) go run ./cmd
 
 fmt: ## Format Go files
 	gofmt -w $(GO_FILES)

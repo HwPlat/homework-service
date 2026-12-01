@@ -1,22 +1,23 @@
-package main
+package usecase
 
 import (
 	"fmt"
 	"log/slog"
 	"strconv"
 
-	"github.com/HwPlat/homework-service/internal/kafka"
-	"github.com/HwPlat/homework-service/internal/spreadsheet"
+	"github.com/HwPlat/homework-service/internal/domain"
+	"github.com/HwPlat/homework-service/internal/dto"
 )
 
 type homeworkKey struct {
-	RowNumber      int
-	HomeworkNumber int
+	rowNumber      int
+	homeworkNumber int
 }
 
-func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.HomeworkResult, aiResults []kafka.ReviewResult, homeworkCount int) ([]spreadsheet.HomeworkResult, []string) {
-	studentIDToRow := make(map[int]spreadsheet.Row)
-	cellToGithubResult := make(map[homeworkKey]spreadsheet.HomeworkResult)
+func compareReviews(table dto.Table, githubResults []dto.HomeworkUpdate,
+	aiResults []dto.ReviewResult, homeworkCount int) ([]dto.HomeworkUpdate, []string) {
+	studentIDToRow := make(map[int]dto.TableRow)
+	cellToGithubResult := make(map[homeworkKey]dto.HomeworkUpdate)
 	conflicts := []string{}
 
 	for _, row := range table.Rows {
@@ -25,8 +26,8 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 
 	for _, githubResult := range githubResults {
 		cellToGithubResult[homeworkKey{
-			RowNumber:      githubResult.RowNumber,
-			HomeworkNumber: githubResult.HomeworkNumber,
+			rowNumber:      githubResult.RowNumber,
+			homeworkNumber: githubResult.HomeworkNumber,
 		}] = githubResult
 	}
 
@@ -46,7 +47,7 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 			continue
 		}
 
-		var aiValue spreadsheet.HomeworkValue
+		var aiValue domain.HomeworkValue
 		var aiText string
 		switch aiResult.Event {
 		case "APPROVE":
@@ -57,11 +58,11 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 				)
 				continue
 			}
-			aiValue = spreadsheet.GradeValue(aiResult.Grade)
+			aiValue = domain.GradeValue(aiResult.Grade)
 			aiText = strconv.Itoa(aiResult.Grade)
 		case "REQUEST_CHANGES":
-			aiValue = spreadsheet.NeedsChangesValue
-			aiText = string(spreadsheet.NeedsChangesValue)
+			aiValue = domain.NeedsChangesValue
+			aiText = string(domain.NeedsChangesValue)
 		default:
 			slog.Warn(
 				"результат Kafka пропущен: неизвестное событие",
@@ -71,8 +72,8 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 		}
 
 		githubResult, exists := cellToGithubResult[homeworkKey{
-			RowNumber:      row.RowNumber,
-			HomeworkNumber: aiResult.HomeworkNumber,
+			rowNumber:      row.RowNumber,
+			homeworkNumber: aiResult.HomeworkNumber,
 		}]
 
 		// if GitHub has no planned change for this cell,
@@ -90,7 +91,7 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 				))
 			}
 
-			githubResult = spreadsheet.HomeworkResult{
+			githubResult = dto.HomeworkUpdate{
 				RowNumber:      row.RowNumber,
 				HomeworkNumber: aiResult.HomeworkNumber,
 			}
@@ -110,12 +111,12 @@ func compareReviews(table spreadsheet.Table, githubResults []spreadsheet.Homewor
 		githubResult.Comment = ""
 		githubResult.UpdateComment = true
 		cellToGithubResult[homeworkKey{
-			RowNumber:      row.RowNumber,
-			HomeworkNumber: aiResult.HomeworkNumber,
+			rowNumber:      row.RowNumber,
+			homeworkNumber: aiResult.HomeworkNumber,
 		}] = githubResult
 	}
 
-	results := make([]spreadsheet.HomeworkResult, 0, len(cellToGithubResult))
+	results := make([]dto.HomeworkUpdate, 0, len(cellToGithubResult))
 
 	for _, result := range cellToGithubResult {
 		results = append(results, result)

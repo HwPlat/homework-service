@@ -1,4 +1,4 @@
-package main
+package kafka
 
 import (
 	"context"
@@ -7,30 +7,35 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/HwPlat/homework-service/internal/kafka"
+	"github.com/HwPlat/homework-service/internal/dto"
+	"github.com/HwPlat/homework-service/internal/usecase"
 	kafkago "github.com/segmentio/kafka-go"
 )
 
-func readAIReviewResults(ctx context.Context, consumer *kafka.Consumer) ([]kafka.ReviewResult, []kafkago.Message, error) {
+func (c *Consumer) ReadReviewResults(ctx context.Context) (usecase.ReviewBatch, error) {
 	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	var results []kafka.ReviewResult
+	var results []dto.ReviewResult
 	var messages []kafkago.Message
 
 	for {
-		message, err := consumer.Fetch(readCtx)
+		message, err := c.fetch(readCtx)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, nil, ctx.Err()
+				return nil, ctx.Err()
 			}
 			if errors.Is(err, context.DeadlineExceeded) {
-				return results, messages, nil
+				return &reviewBatch{
+					results:  results,
+					messages: messages,
+					consumer: c,
+				}, nil
 			}
-			return nil, nil, err
+			return nil, err
 		}
 
-		var result kafka.ReviewResult
+		var result dto.ReviewResult
 		if err := json.Unmarshal(message.Value, &result); err != nil {
 			slog.Warn(
 				"результат Kafka пропущен: некорректный JSON",
