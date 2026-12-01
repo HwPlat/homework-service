@@ -2,25 +2,15 @@ package kafka
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
+	"github.com/HwPlat/homework-service/internal/dto"
 	kafkago "github.com/segmentio/kafka-go"
 )
 
 type Producer struct {
 	writer *kafkago.Writer
-}
-
-type ReviewRequest struct {
-	PullRequests []PullRequest `json:"pull_requests"`
-	Mode         string        `json:"mode"`
-	TasksURL     string        `json:"homework_url"`
-}
-
-type PullRequest struct {
-	StudentID      int    `json:"student_id"`
-	URL            string `json:"url"`
-	HomeworkNumber int    `json:"homework_number"`
 }
 
 func NewProducer(brokers []string, topic string) (*Producer, error) {
@@ -41,7 +31,7 @@ func NewProducer(brokers []string, topic string) (*Producer, error) {
 	}, nil
 }
 
-func (p *Producer) Send(ctx context.Context, key, value []byte) error {
+func (p *Producer) send(ctx context.Context, key, value []byte) error {
 	message := kafkago.Message{
 		Key:   key,
 		Value: value,
@@ -57,6 +47,24 @@ func (p *Producer) Send(ctx context.Context, key, value []byte) error {
 func (p *Producer) Close() error {
 	if err := p.writer.Close(); err != nil {
 		return fmt.Errorf("не удалось закрыть Kafka producer: %w", err)
+	}
+
+	return nil
+}
+
+func (p *Producer) SendReviewRequest(ctx context.Context, request dto.ReviewRequest) error {
+	value, err := json.Marshal(request)
+	if err != nil {
+		return fmt.Errorf("не удалось сформировать запрос на ревью: %w", err)
+	}
+
+	if len(request.PullRequests) == 0 {
+		return fmt.Errorf("список PR пуст")
+	}
+
+	key := []byte(request.PullRequests[0].URL)
+	if err := p.send(ctx, key, value); err != nil {
+		return fmt.Errorf("не удалось отправить запрос на ревью: %w", err)
 	}
 
 	return nil

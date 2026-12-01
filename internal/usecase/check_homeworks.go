@@ -1,28 +1,26 @@
-package main
+package usecase
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
 
-	"github.com/HwPlat/homework-service/internal/config"
-	"github.com/HwPlat/homework-service/internal/github"
-	"github.com/HwPlat/homework-service/internal/kafka"
-	"github.com/HwPlat/homework-service/internal/spreadsheet"
+	"github.com/HwPlat/homework-service/internal/domain"
+	"github.com/HwPlat/homework-service/internal/dto"
 )
 
 const commentsReviewMode = "comments"
 
 type homeworkCheckResult struct {
-	homeworkResults       []spreadsheet.HomeworkResult
+	homeworkUpdates       []dto.HomeworkUpdate
 	checkedRepositoryRows []int
-	cellIssues            []spreadsheet.CellIssue
+	cellIssues            []dto.CellIssue
 }
 
-func checkHomeworks(ctx context.Context, client *github.Client, table spreadsheet.Table, producer *kafka.Producer, cfg config.Config) homeworkCheckResult {
+func checkHomeworks(ctx context.Context, opt Options, githubClient GitHubClient,
+	table dto.Table, reviewSender ReviewSender) homeworkCheckResult {
 	result := homeworkCheckResult{cellIssues: table.CellIssues}
 	moscowTimeZone := time.FixedZone("МСК", 3*60*60)
 
@@ -31,7 +29,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		logCellIssue(issue)
 	}
 
-	addCellIssue := func(issue spreadsheet.CellIssue) {
+	addCellIssue := func(issue dto.CellIssue) {
 		result.cellIssues = append(result.cellIssues, issue)
 		logCellIssue(issue)
 	}
@@ -40,14 +38,14 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 
 	for _, row := range table.Rows {
 		// skip students whose all homeworks are already graded
-		if len(row.GradedHomeworks) == cfg.HomeworkCount {
+		if len(row.GradedHomeworks) == opt.HomeworkCount {
 			continue
 		}
 
 		// fetch all students' PRs
-		pullRequests, err := client.ListPullRequests(ctx, row.GitHubRepository)
+		pullRequests, err := githubClient.ListPullRequests(ctx, row.GitHubRepository)
 		if err != nil {
-			addCellIssue(spreadsheet.CellIssue{
+			addCellIssue(dto.CellIssue{
 				RowNumber:    row.RowNumber,
 				ColumnNumber: table.RequiredColumnNumbers.Repository,
 				Comment:      err.Error(),
@@ -62,9 +60,9 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		result.checkedRepositoryRows = append(result.checkedRepositoryRows, row.RowNumber)
 
 		// map PR to corresponding HW number
-		homeworkNumberToPullRequest := make(map[int]github.PullRequest)
+		homeworkNumberToPullRequest := make(map[int]dto.GitHubPullRequest)
 		for _, pullRequest := range pullRequests {
-			homeworkNumber, err := github.ExtractHomeworkNumber(pullRequest.Title, cfg.HomeworkCount)
+			homeworkNumber, err := domain.ExtractHomeworkNumber(pullRequest.Title, opt.HomeworkCount)
 			if err != nil {
 				slog.Warn("PR пропущен", "student_id", row.StudentID, "pr", pullRequest.HTMLURL, "err", err)
 				continue
@@ -77,7 +75,7 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 		}
 
 		// check every HW number
-		for homeworkNumber := 1; homeworkNumber <= cfg.HomeworkCount; homeworkNumber++ {
+		for homeworkNumber := 1; homeworkNumber <= opt.HomeworkCount; homeworkNumber++ {
 			// skip already graded HWs
 			if row.GradedHomeworks[homeworkNumber] {
 				continue
@@ -87,18 +85,19 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 			pullRequest, exists := homeworkNumberToPullRequest[homeworkNumber]
 			// if it doesn't exist -> student haven't submitted solution to this HW yet (empty cell)
 			if !exists {
-				result.homeworkResults = append(result.homeworkResults, spreadsheet.HomeworkResult{
+				result.homeworkUpdates = append(result.homeworkUpdates, dto.HomeworkUpdate{
 					RowNumber:      row.RowNumber,
 					HomeworkNumber: homeworkNumber,
-					Value:          spreadsheet.EmptyValue,
+					Value:          domain.EmptyValue,
 					UpdateLink:     true,
 					UpdateComment:  true,
 				})
 				continue
 			}
 
-			// check github checks
-			checksSuccessful, err := client.IsGradeCheckSuccessfulOrMissing(ctx, row.GitHubRepository, pullRequest.Head.SHA)
+			// list github checks and check if required check is successful
+			// if checks aren't succesfull we do not edit this cell
+			checkRuns, err := githubClient.ListCheckRuns(ctx, row.GitHubRepository, pullRequest.Head.SHA)
 			if err != nil {
 				slog.Error(
 					"не удалось получить GitHub Checks",
@@ -109,38 +108,40 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 				)
 				continue
 			}
-			// if checks aren't succesfull we do not edit this cell
+
+			checksSuccessful := isRequiredCheckSuccessfulOrMissing(checkRuns)
+
 			if !checksSuccessful {
 				continue
 			}
 
 			// list PR's reviews and find the latest review
 			// only APPROVED and CHANGES_REQUESTED from configured teachers count
-			reviewsList, err := client.ListPullRequestReviews(ctx, row.GitHubRepository, strconv.Itoa(pullRequest.Number))
+			reviewsList, err := githubClient.ListPullRequestReviews(ctx, row.GitHubRepository, strconv.Itoa(pullRequest.Number))
 			if err != nil {
 				slog.Error("не удалось получить список ревью PR", "student_id", row.StudentID, "homework", homeworkNumber, "pr", pullRequest.HTMLURL, "err", err)
 				continue
 			}
 
-			review, found := github.FindLatestTeacherReview(reviewsList, cfg.GitHub.TeacherLogins)
+			review, found := findLatestTeacherReview(reviewsList, opt.TeacherLogins)
 			// no review found -> set AwaitingReviewValue,
 			// then, if request hasn't been sent yet (the cell is empty),
 			// send review request to AI-reviewer, if possible
 			if !found {
-				homeworkResult := spreadsheet.HomeworkResult{
+				homeworkResult := dto.HomeworkUpdate{
 					RowNumber:      row.RowNumber,
 					HomeworkNumber: homeworkNumber,
-					Value:          spreadsheet.AwaitingReviewValue,
+					Value:          domain.AwaitingReviewValue,
 					PullRequestURL: pullRequest.HTMLURL,
 					UpdateLink:     true,
 					Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
 					UpdateComment:  true,
 				}
 
-				result.homeworkResults = append(result.homeworkResults, homeworkResult)
+				result.homeworkUpdates = append(result.homeworkUpdates, homeworkResult)
 
-				if producer != nil && row.HomeworkValues[homeworkNumber] == "" {
-					err := sendForAIreview(ctx, producer, row, pullRequest, homeworkNumber, cfg.TasksURL)
+				if reviewSender != nil && row.HomeworkValues[homeworkNumber] == "" {
+					err := sendForAIReview(ctx, reviewSender, row, pullRequest, homeworkNumber, opt.TasksURL)
 					if err != nil {
 						slog.Error("ошибка отправки на ревью", "student_id", row.StudentID, "homework", homeworkNumber, "pr", pullRequest.HTMLURL, "err", err)
 						continue
@@ -158,20 +159,20 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 			// and send review request to AI-reviewer, if possible
 			case "CHANGES_REQUESTED":
 				if review.CommitID != pullRequest.Head.SHA {
-					if row.HomeworkValues[homeworkNumber] != string(spreadsheet.AwaitingReviewValue) {
-						homeworkResult := spreadsheet.HomeworkResult{
+					if row.HomeworkValues[homeworkNumber] != string(domain.AwaitingReviewValue) {
+						homeworkResult := dto.HomeworkUpdate{
 							RowNumber:      row.RowNumber,
 							HomeworkNumber: homeworkNumber,
-							Value:          spreadsheet.AwaitingReviewValue,
+							Value:          domain.AwaitingReviewValue,
 							PullRequestURL: pullRequest.HTMLURL,
 							UpdateLink:     true,
 							Comment:        "Дата сдачи: " + pullRequest.CreatedAt.In(moscowTimeZone).Format("02.01.2006 15:04") + " (МСК)",
 							UpdateComment:  true,
 						}
-						result.homeworkResults = append(result.homeworkResults, homeworkResult)
+						result.homeworkUpdates = append(result.homeworkUpdates, homeworkResult)
 
-						if producer != nil {
-							err := sendForAIreview(ctx, producer, row, pullRequest, homeworkNumber, cfg.TasksURL)
+						if reviewSender != nil {
+							err := sendForAIReview(ctx, reviewSender, row, pullRequest, homeworkNumber, opt.TasksURL)
 							if err != nil {
 								slog.Error("ошибка отправки на ревью", "student_id", row.StudentID, "homework", homeworkNumber, "pr", pullRequest.HTMLURL, "err", err)
 								continue
@@ -183,22 +184,22 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 				} else {
 					// if there are no new changes after CHANGES_REQUESTED
 					// and latest cell value is not NeedsChangesValue -> set NeedsChangesValue
-					if row.HomeworkValues[homeworkNumber] != string(spreadsheet.NeedsChangesValue) {
-						homeworkResult := spreadsheet.HomeworkResult{
+					if row.HomeworkValues[homeworkNumber] != string(domain.NeedsChangesValue) {
+						homeworkResult := dto.HomeworkUpdate{
 							RowNumber:      row.RowNumber,
 							HomeworkNumber: homeworkNumber,
-							Value:          spreadsheet.NeedsChangesValue,
+							Value:          domain.NeedsChangesValue,
 							PullRequestURL: pullRequest.HTMLURL,
 							UpdateLink:     true,
 						}
-						result.homeworkResults = append(result.homeworkResults, homeworkResult)
+						result.homeworkUpdates = append(result.homeworkUpdates, homeworkResult)
 					}
 				}
 
 			case "APPROVED":
-				grade, err := github.ExtractGrade(review.Body)
+				grade, err := domain.ExtractGrade(review.Body)
 				if err != nil {
-					addCellIssue(spreadsheet.CellIssue{
+					addCellIssue(dto.CellIssue{
 						RowNumber:    row.RowNumber,
 						ColumnNumber: table.RequiredColumnNumbers.Homeworks[homeworkNumber],
 						Comment:      err.Error(),
@@ -213,10 +214,10 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 					continue
 				}
 
-				result.homeworkResults = append(result.homeworkResults, spreadsheet.HomeworkResult{
+				result.homeworkUpdates = append(result.homeworkUpdates, dto.HomeworkUpdate{
 					RowNumber:      row.RowNumber,
 					HomeworkNumber: homeworkNumber,
-					Value:          spreadsheet.GradeValue(grade),
+					Value:          domain.GradeValue(grade),
 					PullRequestURL: pullRequest.HTMLURL,
 					UpdateLink:     true,
 					UpdateComment:  true,
@@ -230,11 +231,11 @@ func checkHomeworks(ctx context.Context, client *github.Client, table spreadshee
 	return result
 }
 
-func sendForAIreview(ctx context.Context, producer *kafka.Producer, row spreadsheet.Row,
-	pullRequest github.PullRequest, homeworkNumber int, tasksURL string) error {
+func sendForAIReview(ctx context.Context, reviewSender ReviewSender, row dto.TableRow,
+	pullRequest dto.GitHubPullRequest, homeworkNumber int, tasksURL string) error {
 
-	request := kafka.ReviewRequest{
-		PullRequests: []kafka.PullRequest{
+	request := dto.ReviewRequest{
+		PullRequests: []dto.ReviewRequestItem{
 			{
 				StudentID:      row.StudentID,
 				URL:            pullRequest.HTMLURL,
@@ -245,20 +246,15 @@ func sendForAIreview(ctx context.Context, producer *kafka.Producer, row spreadsh
 		TasksURL: tasksURL,
 	}
 
-	value, err := json.Marshal(request)
+	err := reviewSender.SendReviewRequest(ctx, request)
 	if err != nil {
-		return fmt.Errorf("не удалось сформировать запрос на ревью: %w", err)
-	}
-
-	key := []byte(pullRequest.HTMLURL)
-	if err := producer.Send(ctx, key, value); err != nil {
-		return fmt.Errorf("не удалось отправить запрос на ревью: %w", err)
+		return err
 	}
 
 	return nil
 }
 
-func logCellIssue(issue spreadsheet.CellIssue) {
+func logCellIssue(issue dto.CellIssue) {
 	logMessage := issue.Comment
 	if issue.LogMessage != "" {
 		logMessage = issue.LogMessage

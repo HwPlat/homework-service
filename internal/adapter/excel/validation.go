@@ -1,18 +1,20 @@
-package spreadsheet
+package excel
 
 import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/HwPlat/homework-service/internal/dto"
 )
 
-func validateTableStructure(rows [][]string, homeworkCount int) (RequiredColumnNumbers, error) {
+func validateTableStructure(rows [][]string, homeworkCount int) (dto.RequiredColumnNumbers, error) {
 	if len(rows) == 0 {
-		return RequiredColumnNumbers{}, fmt.Errorf("лист пуст")
+		return dto.RequiredColumnNumbers{}, fmt.Errorf("лист пуст")
 	}
 	columnNumbers, err := validateHeader(rows[0], homeworkCount)
 	if err != nil {
-		return RequiredColumnNumbers{}, fmt.Errorf("таблица не соответствует шаблону: %w", err)
+		return dto.RequiredColumnNumbers{}, fmt.Errorf("таблица не соответствует шаблону: %w", err)
 	}
 
 	studentIDToRow := make(map[int]int)
@@ -30,7 +32,7 @@ func validateTableStructure(rows [][]string, homeworkCount int) (RequiredColumnN
 
 		rowNumber := rowIndex + 1
 		if previousRowNumber, exists := studentIDToRow[studentID]; exists {
-			return RequiredColumnNumbers{}, fmt.Errorf(
+			return dto.RequiredColumnNumbers{}, fmt.Errorf(
 				"student_id %d повторяется в строках %d и %d",
 				studentID,
 				previousRowNumber,
@@ -43,8 +45,8 @@ func validateTableStructure(rows [][]string, homeworkCount int) (RequiredColumnN
 	return columnNumbers, nil
 }
 
-func validateHeader(header []string, homeworkCount int) (RequiredColumnNumbers, error) {
-	requiredHeaders := []string{StudentIDHeader, StudentNameHeader, RepositoryHeader}
+func validateHeader(header []string, homeworkCount int) (dto.RequiredColumnNumbers, error) {
+	requiredHeaders := []string{studentIDHeader, studentNameHeader, repositoryHeader}
 
 	for homeworkNumber := 1; homeworkNumber <= homeworkCount; homeworkNumber++ {
 		requiredHeaders = append(requiredHeaders, fmt.Sprintf("ДЗ %d", homeworkNumber))
@@ -59,17 +61,17 @@ func validateHeader(header []string, homeworkCount int) (RequiredColumnNumbers, 
 	for _, name := range requiredHeaders {
 		columnNumbers, exists := headerToColumns[name]
 		if !exists {
-			return RequiredColumnNumbers{}, fmt.Errorf("обязательный столбец %q не найден", name)
+			return dto.RequiredColumnNumbers{}, fmt.Errorf("обязательный столбец %q не найден", name)
 		}
 		if len(columnNumbers) > 1 {
-			return RequiredColumnNumbers{}, fmt.Errorf("обязательный столбец %q повторяется", name)
+			return dto.RequiredColumnNumbers{}, fmt.Errorf("обязательный столбец %q повторяется", name)
 		}
 	}
 
-	columnNumbers := RequiredColumnNumbers{
-		StudentID:   headerToColumns[StudentIDHeader][0],
-		StudentName: headerToColumns[StudentNameHeader][0],
-		Repository:  headerToColumns[RepositoryHeader][0],
+	columnNumbers := dto.RequiredColumnNumbers{
+		StudentID:   headerToColumns[studentIDHeader][0],
+		StudentName: headerToColumns[studentNameHeader][0],
+		Repository:  headerToColumns[repositoryHeader][0],
 		Homeworks:   make(map[int]int, homeworkCount),
 	}
 	for homeworkNumber := 1; homeworkNumber <= homeworkCount; homeworkNumber++ {

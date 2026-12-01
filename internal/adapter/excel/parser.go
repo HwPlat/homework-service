@@ -1,4 +1,4 @@
-package spreadsheet
+package excel
 
 import (
 	"bytes"
@@ -7,30 +7,34 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/HwPlat/homework-service/internal/dto"
 	"github.com/xuri/excelize/v2"
 )
 
-type Row struct {
-	RowNumber        int
-	StudentID        int
-	Name             string
-	GitHubRepository string
-	GradedHomeworks  map[int]bool
-	HomeworkValues   map[int]string
-}
+func (p *Processor) Parse(data []byte, sheetName string, homeworkCount int) (dto.Table, error) {
+	file, err := excelize.OpenReader(bytes.NewReader(data))
+	if err != nil {
+		return dto.Table{}, fmt.Errorf("не удалось открыть файл Excel: %w", err)
+	}
 
-type CellIssue struct {
-	RowNumber    int
-	ColumnNumber int
-	Comment      string
-	LogMessage   string
-}
+	defer func() {
+		_ = file.Close()
+	}()
 
-type Table struct {
-	Rows                  []Row
-	CellIssues            []CellIssue
-	RequiredColumnNumbers RequiredColumnNumbers
-	sourceRows            [][]string
+	// read cell values from worksheet into rows
+	rows, err := file.GetRows(sheetName)
+	if err != nil {
+		return dto.Table{}, fmt.Errorf("не удалось прочитать лист %q: %w", sheetName, err)
+	}
+	columnNumbers, err := validateTableStructure(rows, homeworkCount)
+	if err != nil {
+		return dto.Table{}, err
+	}
+
+	// parse data rows without the header
+	table := parseRows(rows[1:], homeworkCount, columnNumbers)
+
+	return table, nil
 }
 
 func extractGitHubRepository(value string) (string, error) {
@@ -67,8 +71,8 @@ func extractGitHubRepository(value string) (string, error) {
 	return parts[0] + "/" + repository, nil
 }
 
-func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnNumbers) Table {
-	table := Table{RequiredColumnNumbers: columnNumbers}
+func parseRows(rows [][]string, homeworkCount int, columnNumbers dto.RequiredColumnNumbers) dto.Table {
+	table := dto.Table{RequiredColumnNumbers: columnNumbers}
 	lastRequiredColumn := max(columnNumbers.StudentID, columnNumbers.StudentName, columnNumbers.Repository)
 	for _, columnNumber := range columnNumbers.Homeworks {
 		lastRequiredColumn = max(lastRequiredColumn, columnNumber)
@@ -92,7 +96,7 @@ func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnN
 		studentIDValue := strings.TrimSpace(cells[columnNumbers.StudentID-1])
 		studentID, err := strconv.Atoi(studentIDValue)
 		if err != nil {
-			table.CellIssues = append(table.CellIssues, CellIssue{
+			table.CellIssues = append(table.CellIssues, dto.CellIssue{
 				RowNumber:    rowNumber,
 				ColumnNumber: columnNumbers.StudentID,
 				Comment:      fmt.Sprintf("student_id %q должен быть целым числом", studentIDValue),
@@ -101,7 +105,7 @@ func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnN
 		}
 
 		if studentID <= 0 {
-			table.CellIssues = append(table.CellIssues, CellIssue{
+			table.CellIssues = append(table.CellIssues, dto.CellIssue{
 				RowNumber:    rowNumber,
 				ColumnNumber: columnNumbers.StudentID,
 				Comment:      "student_id должен быть больше нуля",
@@ -112,7 +116,7 @@ func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnN
 		// student name check
 		name := strings.TrimSpace(cells[columnNumbers.StudentName-1])
 		if name == "" {
-			table.CellIssues = append(table.CellIssues, CellIssue{
+			table.CellIssues = append(table.CellIssues, dto.CellIssue{
 				RowNumber:    rowNumber,
 				ColumnNumber: columnNumbers.StudentName,
 				Comment:      `столбец "ФИО" пуст`,
@@ -123,7 +127,7 @@ func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnN
 		// repository link check
 		githubRepository, err := extractGitHubRepository(cells[columnNumbers.Repository-1])
 		if err != nil {
-			table.CellIssues = append(table.CellIssues, CellIssue{
+			table.CellIssues = append(table.CellIssues, dto.CellIssue{
 				RowNumber:    rowNumber,
 				ColumnNumber: columnNumbers.Repository,
 				Comment:      err.Error(),
@@ -148,7 +152,7 @@ func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnN
 			}
 		}
 
-		table.Rows = append(table.Rows, Row{
+		table.Rows = append(table.Rows, dto.TableRow{
 			RowNumber:        rowNumber,
 			StudentID:        studentID,
 			Name:             name,
@@ -159,31 +163,4 @@ func parseRows(rows [][]string, homeworkCount int, columnNumbers RequiredColumnN
 	}
 
 	return table
-}
-
-func Parse(data []byte, sheetName string, homeworkCount int) (Table, error) {
-	file, err := excelize.OpenReader(bytes.NewReader(data))
-	if err != nil {
-		return Table{}, fmt.Errorf("не удалось открыть файл Excel: %w", err)
-	}
-
-	defer func() {
-		_ = file.Close()
-	}()
-
-	// read cell values from worksheet into rows
-	rows, err := file.GetRows(sheetName)
-	if err != nil {
-		return Table{}, fmt.Errorf("не удалось прочитать лист %q: %w", sheetName, err)
-	}
-	columnNumbers, err := validateTableStructure(rows, homeworkCount)
-	if err != nil {
-		return Table{}, err
-	}
-
-	// parse data rows without the header
-	table := parseRows(rows[1:], homeworkCount, columnNumbers)
-	table.sourceRows = rows
-
-	return table, nil
 }

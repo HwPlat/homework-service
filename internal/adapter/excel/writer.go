@@ -1,4 +1,4 @@
-package spreadsheet
+package excel
 
 import (
 	"bytes"
@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/HwPlat/homework-service/internal/domain"
+	"github.com/HwPlat/homework-service/internal/dto"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -17,40 +19,6 @@ const commentAuthor = "Homework Platform"
 
 var relationshipTagPattern = regexp.MustCompile(`<Relationship\b[^>]*/>`)
 var contentTypeOverridePattern = regexp.MustCompile(`<Override\b[^>]*/>`)
-
-type HomeworkValue interface {
-	isHomeworkValue()
-}
-
-type TextValue string
-
-func (TextValue) isHomeworkValue() {}
-
-type GradeValue int
-
-func (GradeValue) isHomeworkValue() {}
-
-const (
-	EmptyValue          TextValue = ""
-	AwaitingReviewValue TextValue = "Ожидает ревью"
-	NeedsChangesValue   TextValue = "На доработке"
-)
-
-type HomeworkResult struct {
-	RowNumber      int
-	HomeworkNumber int
-	Value          HomeworkValue
-	PullRequestURL string
-	UpdateLink     bool
-	Comment        string
-	UpdateComment  bool
-}
-
-type MergeResult struct {
-	Data       []byte
-	HasChanges bool
-	Conflicts  []string
-}
 
 type cellKey struct {
 	studentID    int
@@ -66,37 +34,42 @@ type cellState struct {
 
 type cellChange struct {
 	originalRowNumber int
-	value             HomeworkValue
+	value             domain.HomeworkValue
 	link              string
 	updateLink        bool
 	comment           *excelize.Comment
 	removeComment     bool
 }
 
-func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName string, homeworkCount int, checkedRepositoryRows []int, results []HomeworkResult, cellIssues []CellIssue) (MergeResult, error) {
+func (p *Processor) Merge(originalData []byte, freshData []byte, parsedTable dto.Table, sheetName string, homeworkCount int,
+	checkedRepositoryRows []int, results []dto.HomeworkUpdate, cellIssues []dto.CellIssue) (dto.MergeResult, error) {
 	originalFile, err := excelize.OpenReader(bytes.NewReader(originalData))
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("не удалось открыть исходный файл Excel: %w", err)
+		return dto.MergeResult{}, fmt.Errorf("не удалось открыть исходный файл Excel: %w", err)
 	}
 	defer func() { _ = originalFile.Close() }()
+	originalRows, err := originalFile.GetRows(sheetName)
+	if err != nil {
+		return dto.MergeResult{}, fmt.Errorf("не удалось прочитать лист %q исходной таблицы: %w", sheetName, err)
+	}
 
 	freshFile, err := excelize.OpenReader(bytes.NewReader(freshData))
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("не удалось открыть свежий файл Excel: %w", err)
+		return dto.MergeResult{}, fmt.Errorf("не удалось открыть свежий файл Excel: %w", err)
 	}
 	defer func() { _ = freshFile.Close() }()
 
 	freshRows, err := freshFile.GetRows(sheetName)
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("не удалось прочитать лист %q свежей таблицы: %w", sheetName, err)
+		return dto.MergeResult{}, fmt.Errorf("не удалось прочитать лист %q свежей таблицы: %w", sheetName, err)
 	}
 	freshColumnNumbers, err := validateTableStructure(freshRows, homeworkCount)
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("не удалось проверить свежую таблицу: %w", err)
+		return dto.MergeResult{}, fmt.Errorf("не удалось проверить свежую таблицу: %w", err)
 	}
 	freshTable := parseRows(freshRows[1:], homeworkCount, freshColumnNumbers)
 	originalRowToStudentID, freshStudentIDToRow := buildStudentRowMaps(
-		parsedTable.sourceRows,
+		originalRows,
 		freshRows,
 		parsedTable.RequiredColumnNumbers.StudentID,
 		freshColumnNumbers.StudentID,
@@ -104,11 +77,11 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 	originalComments, _, err := cellToComments(originalFile, sheetName)
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("не удалось прочитать комментарии исходной таблицы: %w", err)
+		return dto.MergeResult{}, fmt.Errorf("не удалось прочитать комментарии исходной таблицы: %w", err)
 	}
 	freshComments, commentsNormalized, err := cellToComments(freshFile, sheetName)
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("не удалось прочитать комментарии свежей таблицы: %w", err)
+		return dto.MergeResult{}, fmt.Errorf("не удалось прочитать комментарии свежей таблицы: %w", err)
 	}
 	threadedCommentsRemoved := removeThreadedCommentParts(freshFile)
 
@@ -150,20 +123,20 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 	// remove old service comments only from cells checked in this run
 	for _, row := range parsedTable.Rows {
 		if err := markServiceCommentForRemoval(row.RowNumber, parsedTable.RequiredColumnNumbers.StudentID); err != nil {
-			return MergeResult{}, err
+			return dto.MergeResult{}, err
 		}
 		if err := markServiceCommentForRemoval(row.RowNumber, parsedTable.RequiredColumnNumbers.StudentName); err != nil {
-			return MergeResult{}, err
+			return dto.MergeResult{}, err
 		}
 		for homeworkNumber := range row.GradedHomeworks {
 			if err := markServiceCommentForRemoval(row.RowNumber, parsedTable.RequiredColumnNumbers.Homeworks[homeworkNumber]); err != nil {
-				return MergeResult{}, err
+				return dto.MergeResult{}, err
 			}
 		}
 	}
 	for _, rowNumber := range checkedRepositoryRows {
 		if err := markServiceCommentForRemoval(rowNumber, parsedTable.RequiredColumnNumbers.Repository); err != nil {
-			return MergeResult{}, err
+			return dto.MergeResult{}, err
 		}
 	}
 
@@ -171,7 +144,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		columnNumber := parsedTable.RequiredColumnNumbers.Homeworks[result.HomeworkNumber]
 		if result.UpdateComment {
 			if err := markServiceCommentForRemoval(result.RowNumber, columnNumber); err != nil {
-				return MergeResult{}, err
+				return dto.MergeResult{}, err
 			}
 		}
 		change, ok := addChange(result.RowNumber, columnNumber)
@@ -250,7 +223,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 				freshColumnNumbers.Repository,
 			)
 			if err != nil {
-				return MergeResult{}, err
+				return dto.MergeResult{}, err
 			}
 			repositoryUnchanged[key.studentID] = unchanged
 			if !unchanged {
@@ -264,28 +237,28 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 		originalCell, err := excelize.CoordinatesToCellName(key.columnNumber, change.originalRowNumber)
 		if err != nil {
-			return MergeResult{}, fmt.Errorf("не удалось определить исходную ячейку: %w", err)
+			return dto.MergeResult{}, fmt.Errorf("не удалось определить исходную ячейку: %w", err)
 		}
-		freshColumnNumber, exists := freshColumnNumbers.correspondingColumn(parsedTable.RequiredColumnNumbers, key.columnNumber)
+		freshColumnNumber, exists := correspondingColumn(parsedTable.RequiredColumnNumbers, freshColumnNumbers, key.columnNumber)
 		if !exists {
-			return MergeResult{}, fmt.Errorf("не удалось сопоставить столбец %d со свежей таблицей", key.columnNumber)
+			return dto.MergeResult{}, fmt.Errorf("не удалось сопоставить столбец %d со свежей таблицей", key.columnNumber)
 		}
 		freshCell, err := excelize.CoordinatesToCellName(freshColumnNumber, freshRowNumber)
 		if err != nil {
-			return MergeResult{}, fmt.Errorf("не удалось определить свежую ячейку: %w", err)
+			return dto.MergeResult{}, fmt.Errorf("не удалось определить свежую ячейку: %w", err)
 		}
 
 		originalState, err := readCellState(originalFile, sheetName, originalCell, originalComments)
 		if err != nil {
-			return MergeResult{}, err
+			return dto.MergeResult{}, err
 		}
 		freshState, err := readCellState(freshFile, sheetName, freshCell, freshComments)
 		if err != nil {
-			return MergeResult{}, err
+			return dto.MergeResult{}, err
 		}
 		desiredState, err := desiredCellState(originalState, change)
 		if err != nil {
-			return MergeResult{}, err
+			return dto.MergeResult{}, err
 		}
 
 		if !reflect.DeepEqual(freshState, originalState) {
@@ -302,7 +275,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 		if change.value != nil {
 			if err := setHomeworkValue(freshFile, sheetName, freshCell, change.value); err != nil {
-				return MergeResult{}, err
+				return dto.MergeResult{}, err
 			}
 		}
 		if change.updateLink {
@@ -311,7 +284,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 				linkType = "None"
 			}
 			if err := freshFile.SetCellHyperLink(sheetName, freshCell, change.link, linkType); err != nil {
-				return MergeResult{}, fmt.Errorf("не удалось записать гиперссылку в ячейку %s: %w", freshCell, err)
+				return dto.MergeResult{}, fmt.Errorf("не удалось записать гиперссылку в ячейку %s: %w", freshCell, err)
 			}
 		}
 		if change.comment != nil {
@@ -346,7 +319,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 
 		cell, err := excelize.CoordinatesToCellName(issue.ColumnNumber, issue.RowNumber)
 		if err != nil {
-			return MergeResult{}, fmt.Errorf("не удалось определить ячейку student_id: %w", err)
+			return dto.MergeResult{}, fmt.Errorf("не удалось определить ячейку student_id: %w", err)
 		}
 		comment := excelize.Comment{Author: commentAuthor, Cell: cell, Text: issue.Comment}
 		if existing, exists := freshComments[cell]; exists && existing.Author == comment.Author && existing.Text == comment.Text {
@@ -363,7 +336,7 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 		}
 		_, rowNumber, err := excelize.CellNameToCoordinates(cell)
 		if err != nil {
-			return MergeResult{}, fmt.Errorf("не удалось определить строку комментария в ячейке %s: %w", cell, err)
+			return dto.MergeResult{}, fmt.Errorf("не удалось определить строку комментария в ячейке %s: %w", cell, err)
 		}
 		emptyRow := rowNumber > len(freshRows) || strings.TrimSpace(strings.Join(freshRows[rowNumber-1], "")) == ""
 		if !emptyRow {
@@ -375,21 +348,21 @@ func Merge(originalData []byte, freshData []byte, parsedTable Table, sheetName s
 	}
 
 	if !hasChanges {
-		return MergeResult{Data: freshData, Conflicts: conflicts}, nil
+		return dto.MergeResult{Data: freshData, Conflicts: conflicts}, nil
 	}
 
 	if commentsChanged {
 		if err := replaceComments(freshFile, sheetName, freshComments); err != nil {
-			return MergeResult{}, err
+			return dto.MergeResult{}, err
 		}
 	}
 
 	buffer, err := freshFile.WriteToBuffer()
 	if err != nil {
-		return MergeResult{}, fmt.Errorf("не удалось сформировать объединённый файл Excel: %w", err)
+		return dto.MergeResult{}, fmt.Errorf("не удалось сформировать объединённый файл Excel: %w", err)
 	}
 
-	return MergeResult{Data: buffer.Bytes(), HasChanges: true, Conflicts: conflicts}, nil
+	return dto.MergeResult{Data: buffer.Bytes(), HasChanges: true, Conflicts: conflicts}, nil
 }
 
 func buildStudentRowMaps(originalRows [][]string, freshRows [][]string, originalStudentIDColumn int, freshStudentIDColumn int) (map[int]int, map[int]int) {
@@ -508,23 +481,23 @@ func desiredCellState(original cellState, change *cellChange) (cellState, error)
 	return desired, nil
 }
 
-func homeworkValueString(value HomeworkValue) (string, error) {
+func homeworkValueString(value domain.HomeworkValue) (string, error) {
 	switch value := value.(type) {
-	case TextValue:
+	case domain.TextValue:
 		return string(value), nil
-	case GradeValue:
+	case domain.GradeValue:
 		return strconv.Itoa(int(value)), nil
 	default:
 		return "", fmt.Errorf("неподдерживаемый тип значения ДЗ %T", value)
 	}
 }
 
-func setHomeworkValue(file *excelize.File, sheetName, cell string, value HomeworkValue) error {
+func setHomeworkValue(file *excelize.File, sheetName, cell string, value domain.HomeworkValue) error {
 	var err error
 	switch value := value.(type) {
-	case TextValue:
+	case domain.TextValue:
 		err = file.SetCellValue(sheetName, cell, string(value))
-	case GradeValue:
+	case domain.GradeValue:
 		err = file.SetCellValue(sheetName, cell, int(value))
 	default:
 		return fmt.Errorf("неподдерживаемый тип значения ДЗ %T", value)

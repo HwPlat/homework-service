@@ -58,5 +58,5 @@ jobs:
              git switch main
              git pull --ff-only origin main
              mkdir -p bin
-             GOCACHE=/tmp/go-build go build -o bin/homework-service.new .
+             GOCACHE=/tmp/go-build go build -o bin/homework-service.new ./cmd
              mv bin/homework-service.new bin/homework-service"
