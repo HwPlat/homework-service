@@ -17,7 +17,7 @@ type homeworkKey struct {
 func compareReviews(table dto.Table, githubResults []dto.HomeworkUpdate,
 	aiResults []dto.ReviewResult, homeworkCount int) ([]dto.HomeworkUpdate, []string) {
 	studentIDToRow := make(map[int]dto.TableRow)
-	cellToGithubResult := make(map[homeworkKey]dto.HomeworkUpdate)
+	updatesByHomework := make(map[homeworkKey]dto.HomeworkUpdate)
 	conflicts := []string{}
 
 	for _, row := range table.Rows {
@@ -25,7 +25,7 @@ func compareReviews(table dto.Table, githubResults []dto.HomeworkUpdate,
 	}
 
 	for _, githubResult := range githubResults {
-		cellToGithubResult[homeworkKey{
+		updatesByHomework[homeworkKey{
 			rowNumber:      githubResult.RowNumber,
 			homeworkNumber: githubResult.HomeworkNumber,
 		}] = githubResult
@@ -71,7 +71,7 @@ func compareReviews(table dto.Table, githubResults []dto.HomeworkUpdate,
 			continue
 		}
 
-		githubResult, exists := cellToGithubResult[homeworkKey{
+		githubResult, exists := updatesByHomework[homeworkKey{
 			rowNumber:      row.RowNumber,
 			homeworkNumber: aiResult.HomeworkNumber,
 		}]
@@ -110,15 +110,15 @@ func compareReviews(table dto.Table, githubResults []dto.HomeworkUpdate,
 		githubResult.Value = aiValue
 		githubResult.Comment = ""
 		githubResult.UpdateComment = true
-		cellToGithubResult[homeworkKey{
+		updatesByHomework[homeworkKey{
 			rowNumber:      row.RowNumber,
 			homeworkNumber: aiResult.HomeworkNumber,
 		}] = githubResult
 	}
 
-	results := make([]dto.HomeworkUpdate, 0, len(cellToGithubResult))
+	results := make([]dto.HomeworkUpdate, 0, len(updatesByHomework))
 
-	for _, result := range cellToGithubResult {
+	for _, result := range updatesByHomework {
 		results = append(results, result)
 	}
 
