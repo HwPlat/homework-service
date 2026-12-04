@@ -124,11 +124,12 @@ func run(ctx context.Context) error {
 
 	service := usecase.New(yandexDiskClient, githubClient, reviewSender, reviewReceiver, tableProcessor, fileWriter)
 	options := usecase.Options{
-		TablePath:     cfg.YandexDisk.TablePath,
-		SheetName:     cfg.YandexDisk.SheetName,
-		TeacherLogins: cfg.GitHub.TeacherLogins,
-		TasksURL:      cfg.TasksURL,
-		HomeworkCount: cfg.HomeworkCount,
+		TablePath:         cfg.YandexDisk.TablePath,
+		SheetName:         cfg.YandexDisk.SheetName,
+		TeacherLogins:     cfg.GitHub.TeacherLogins,
+		RequiredCheckName: cfg.GitHub.RequiredCheckName,
+		TasksURL:          cfg.TasksURL,
+		HomeworkCount:     cfg.HomeworkCount,
 	}
 
 	// sync homework results with the table

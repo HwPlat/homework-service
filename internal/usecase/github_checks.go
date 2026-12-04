@@ -6,9 +6,7 @@ import (
 	"github.com/HwPlat/homework-service/internal/dto"
 )
 
-const requiredCheckName = "grade"
-
-func isRequiredCheckSuccessfulOrMissing(checkRuns []dto.CheckRun) bool {
+func isRequiredCheckSuccessfulOrMissing(checkRuns []dto.CheckRun, requiredCheckName string) bool {
 	latestCheckByName := make(map[string]dto.CheckRun)
 
 	for _, checkRun := range checkRuns {

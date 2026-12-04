@@ -9,6 +9,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const defaultRequiredCheckName = "grade"
+
 type Config struct {
 	YandexDisk    YandexDisk `yaml:"yandex_disk"`
 	GitHub        GitHub     `yaml:"github"`
@@ -24,7 +26,8 @@ type YandexDisk struct {
 }
 
 type GitHub struct {
-	TeacherLogins []string `yaml:"teacher_logins"`
+	TeacherLogins     []string `yaml:"teacher_logins"`
+	RequiredCheckName string   `yaml:"required_check_name"`
 }
 
 type Kafka struct {
@@ -43,6 +46,11 @@ func Load(path string) (Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("не удалось обработать файл конфигурации: %w", err)
+	}
+
+	cfg.GitHub.RequiredCheckName = strings.TrimSpace(cfg.GitHub.RequiredCheckName)
+	if cfg.GitHub.RequiredCheckName == "" {
+		cfg.GitHub.RequiredCheckName = defaultRequiredCheckName
 	}
 
 	if strings.TrimSpace(cfg.YandexDisk.TablePath) == "" {

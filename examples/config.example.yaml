@@ -3,6 +3,7 @@ yandex_disk:
   sheet_name: "Sheet1"
 
 github:
+  required_check_name: "grade"
   teacher_logins:
     - "teacher-login"
 

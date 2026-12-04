@@ -109,7 +109,7 @@ func checkHomeworks(ctx context.Context, opt Options, githubClient GitHubClient,
 				continue
 			}
 
-			checksSuccessful := isRequiredCheckSuccessfulOrMissing(checkRuns)
+			checksSuccessful := isRequiredCheckSuccessfulOrMissing(checkRuns, opt.RequiredCheckName)
 
 			if !checksSuccessful {
 				continue
