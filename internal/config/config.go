@@ -14,7 +14,7 @@ const defaultRequiredCheckName = "grade"
 type Config struct {
 	YandexDisk    YandexDisk `yaml:"yandex_disk"`
 	GitHub        GitHub     `yaml:"github"`
-	Kafka         Kafka      `yaml:"kafka"`
+	Kafka         *Kafka     `yaml:"kafka"`
 	TasksURL      string     `yaml:"tasks_url"`
 	HomeworkCount int        `yaml:"homework_count"`
 	LogLevel      string     `yaml:"log_level"`
@@ -72,6 +72,10 @@ func Load(path string) (Config, error) {
 	tasksURL, err := url.Parse(cfg.TasksURL)
 	if err != nil || (tasksURL.Scheme != "https" && tasksURL.Scheme != "http") || tasksURL.Host != "github.com" {
 		return Config{}, fmt.Errorf("ссылка на условия заданий должна вести на GitHub и начинаться с http:// или https://")
+	}
+
+	if cfg.Kafka == nil {
+		return cfg, nil
 	}
 
 	if len(cfg.Kafka.Brokers) == 0 {

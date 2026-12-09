@@ -20,6 +20,8 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 )
 
+const kafkaBrokerConnectTimeout = 5 * time.Second
+
 func run(ctx context.Context) error {
 	// load config
 	cfg, err := config.Load("config.yaml")
@@ -52,66 +54,57 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("не указан необходимый GITHUB_TOKEN")
 	}
 
-	// check Kafka connection before processing the table
-	var connectionErrors []error
-	connected := false
-	for _, broker := range cfg.Kafka.Brokers {
-		dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		conn, err := kafkago.DialContext(dialCtx, "tcp", broker)
-		cancel()
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			connectionErrors = append(connectionErrors, fmt.Errorf("%s: %w", broker, err))
-			continue
-		}
-		if err := conn.Close(); err != nil {
-			slog.Warn("не удалось закрыть проверочное соединение Kafka", "err", err)
-		}
-		connected = true
-		break
-	}
-	if !connected {
-		slog.Warn("Kafka недоступна, продолжается работа только с GitHub", "err", errors.Join(connectionErrors...))
-	}
-
-	// initialize Kafka producer and consumer
-	// create review sender when kafka producer is initialized
-	var producer *kafka.Producer
-	var consumer *kafka.Consumer
+	// if Kafka is configured, check broker availability before creating producer and consumer
 	var reviewSender usecase.ReviewSender
 	var reviewReceiver usecase.ReviewReceiver
-	if connected {
-		producer, err = kafka.NewProducer(
-			cfg.Kafka.Brokers,
-			cfg.Kafka.Topic,
-		)
-		if err != nil {
-			return fmt.Errorf("не удалось создать Kafka producer: %w", err)
-		}
-		defer func() {
-			if err := producer.Close(); err != nil {
-				slog.Error("ошибка закрытия Kafka producer", "err", err)
+	if kafkaConfig := cfg.Kafka; kafkaConfig != nil {
+		var connectionErrors []error
+		connected := false
+		for _, broker := range kafkaConfig.Brokers {
+			dialCtx, cancel := context.WithTimeout(ctx, kafkaBrokerConnectTimeout)
+			connection, err := kafkago.DialContext(dialCtx, "tcp", broker)
+			cancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				connectionErrors = append(connectionErrors, fmt.Errorf("%s: %w", broker, err))
+				continue
 			}
-		}()
-		reviewSender = producer
-
-		consumer, err = kafka.NewConsumer(
-			cfg.Kafka.Brokers,
-			cfg.Kafka.ResultTopic,
-			cfg.Kafka.GroupID,
-		)
-		if err != nil {
-			return fmt.Errorf("не удалось создать Kafka consumer: %w", err)
-		}
-		defer func() {
-			if err := consumer.Close(); err != nil {
-				slog.Error("ошибка закрытия Kafka consumer", "err", err)
+			err = connection.Close()
+			if err != nil {
+				slog.Warn("не удалось закрыть проверочное соединение Kafka", "err", err)
 			}
-		}()
-		reviewReceiver = consumer
+			connected = true
+			break
+		}
 
+		if !connected {
+			slog.Warn("Kafka недоступна, продолжается работа только с GitHub", "err", errors.Join(connectionErrors...))
+		} else {
+			producer, err := kafka.NewProducer(kafkaConfig.Brokers, kafkaConfig.Topic)
+			if err != nil {
+				return fmt.Errorf("не удалось создать Kafka producer: %w", err)
+			}
+			defer func() {
+				err := producer.Close()
+				if err != nil {
+					slog.Error("ошибка закрытия Kafka producer", "err", err)
+				}
+			}()
+			reviewSender = producer
+
+			consumer, err := kafka.NewConsumer(kafkaConfig.Brokers, kafkaConfig.ResultTopic, kafkaConfig.GroupID)
+			if err != nil {
+				return fmt.Errorf("не удалось создать Kafka consumer: %w", err)
+			}
+			defer func() {
+				if err := consumer.Close(); err != nil {
+					slog.Error("ошибка закрытия Kafka consumer", "err", err)
+				}
+			}()
+			reviewReceiver = consumer
+		}
 	}
 
 	githubClient := github.NewClient(githubToken)
