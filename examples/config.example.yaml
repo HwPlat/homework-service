@@ -1,9 +1,9 @@
 yandex_disk:
-  table_path: "/path/to/homework.xlsx"
-  sheet_name: "Sheet1"
+  table_path: "/path/to/students.xlsx"
+  sheet_name: "Sheet"
 
 github:
-  required_check_name: "grade"
+  required_check_name: "check"
   teacher_logins:
     - "teacher-login"
 
