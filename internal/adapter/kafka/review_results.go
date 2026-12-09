@@ -12,8 +12,10 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 )
 
+const reviewResultsReadTimeout = 10 * time.Second
+
 func (c *Consumer) ReadReviewResults(ctx context.Context) (usecase.ReviewBatch, error) {
-	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	readCtx, cancel := context.WithTimeout(ctx, reviewResultsReadTimeout)
 	defer cancel()
 
 	var results []dto.ReviewResult

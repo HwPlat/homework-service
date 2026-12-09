@@ -6,8 +6,9 @@ import (
 )
 
 const (
-	baseURL    = "https://api.github.com"
-	apiVersion = "2026-03-10"
+	baseURL            = "https://api.github.com"
+	apiVersion         = "2026-03-10"
+	httpRequestTimeout = 30 * time.Second
 )
 
 type Client struct {
@@ -18,7 +19,7 @@ type Client struct {
 func NewClient(token string) *Client {
 	return &Client{
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: httpRequestTimeout,
 		},
 		token: token,
 	}
