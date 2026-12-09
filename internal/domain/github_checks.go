@@ -1,13 +1,19 @@
-package usecase
+package domain
 
 import (
 	"strings"
-
-	"github.com/HwPlat/homework-service/internal/dto"
+	"time"
 )
 
-func isRequiredCheckSuccessfulOrMissing(checkRuns []dto.CheckRun, requiredCheckName string) bool {
-	latestCheckByName := make(map[string]dto.CheckRun)
+type CheckRun struct {
+	Name       string
+	Status     string
+	StartedAt  time.Time
+	Conclusion string
+}
+
+func IsRequiredCheckSuccessfulOrMissing(checkRuns []CheckRun, requiredCheckName string) bool {
+	latestCheckByName := make(map[string]CheckRun)
 
 	for _, checkRun := range checkRuns {
 		if checkRun.Name != requiredCheckName && !strings.HasSuffix(checkRun.Name, " / "+requiredCheckName) {

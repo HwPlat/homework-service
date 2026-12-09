@@ -6,15 +6,16 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/HwPlat/homework-service/internal/domain"
 	"github.com/HwPlat/homework-service/internal/dto"
 )
 
-func (c *Client) ListPullRequestReviews(ctx context.Context, repositoryFullName string, pullRequestNumber string) ([]dto.PullRequestReview, error) {
+func (c *Client) ListPullRequestReviews(ctx context.Context, repositoryFullName string, pullRequestNumber string) ([]domain.PullRequestReview, error) {
 	endpoint := baseURL + "/repos/" + repositoryFullName + "/pulls/" + pullRequestNumber + "/reviews"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return []dto.PullRequestReview{}, fmt.Errorf("не удалось создать запрос списка ревью: %w", err)
+		return nil, fmt.Errorf("не удалось создать запрос списка ревью: %w", err)
 	}
 
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -27,20 +28,30 @@ func (c *Client) ListPullRequestReviews(ctx context.Context, repositoryFullName 
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return []dto.PullRequestReview{}, fmt.Errorf("не удалось получить список ревью PR: %w", err)
+		return nil, fmt.Errorf("не удалось получить список ревью PR: %w", err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return []dto.PullRequestReview{}, fmt.Errorf("GitHub вернул неожиданный статус %s при получении списка ревью PR репозитория %q", resp.Status, repositoryFullName)
+		return nil, fmt.Errorf("GitHub вернул неожиданный статус %s при получении списка ревью PR репозитория %q", resp.Status, repositoryFullName)
 	}
 
 	var pullRequestReviews []dto.PullRequestReview
 	if err := json.NewDecoder(resp.Body).Decode(&pullRequestReviews); err != nil {
-		return []dto.PullRequestReview{}, fmt.Errorf("не удалось прочитать ответ GitHub со списком ревью PR: %w", err)
+		return nil, fmt.Errorf("не удалось прочитать ответ GitHub со списком ревью PR: %w", err)
 	}
 
-	return pullRequestReviews, nil
+	reviews := make([]domain.PullRequestReview, 0, len(pullRequestReviews))
+	for _, review := range pullRequestReviews {
+		reviews = append(reviews, domain.PullRequestReview{
+			ReviewerLogin: review.Reviewer.Login,
+			Body:          review.Body,
+			State:         review.State,
+			CommitID:      review.CommitID,
+		})
+	}
+
+	return reviews, nil
 }

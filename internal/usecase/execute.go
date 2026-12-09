@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/HwPlat/homework-service/internal/dto"
+	"github.com/HwPlat/homework-service/internal/domain"
 )
 
 const originalSnapshotName = "homework-platform-original.xlsx"
@@ -36,7 +36,7 @@ func (s *Service) Execute(ctx context.Context, opt Options) error {
 	checkResult := checkHomeworks(ctx, opt, s.githubClient, table, s.reviewSender)
 
 	// read and process Kafka results
-	var reviewResults []dto.ReviewResult
+	var reviewResults []domain.AIReviewResult
 	var reviewBatch ReviewBatch
 	if s.reviewReceiver != nil {
 		reviewBatch, err = s.reviewReceiver.ReadReviewResults(ctx)

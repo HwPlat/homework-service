@@ -109,7 +109,7 @@ func checkHomeworks(ctx context.Context, opt Options, githubClient GitHubClient,
 				continue
 			}
 
-			checksSuccessful := isRequiredCheckSuccessfulOrMissing(checkRuns, opt.RequiredCheckName)
+			checksSuccessful := domain.IsRequiredCheckSuccessfulOrMissing(checkRuns, opt.RequiredCheckName)
 
 			if !checksSuccessful {
 				continue
@@ -123,7 +123,7 @@ func checkHomeworks(ctx context.Context, opt Options, githubClient GitHubClient,
 				continue
 			}
 
-			review, found := findLatestTeacherReview(reviewsList, opt.TeacherLogins)
+			review, found := domain.FindLatestTeacherReview(reviewsList, opt.TeacherLogins)
 			// no review found -> set AwaitingReviewValue,
 			// then, if request hasn't been sent yet (the cell is empty),
 			// send review request to AI-reviewer, if possible
@@ -157,7 +157,7 @@ func checkHomeworks(ctx context.Context, opt Options, githubClient GitHubClient,
 			// if there are new changes after CHANGES_REQUESTED
 			// and latest cell value is not AwaitingReviewValue -> set AwaitingReviewValue
 			// and send review request to AI-reviewer, if possible
-			case "CHANGES_REQUESTED":
+			case domain.GitHubReviewChangesRequested:
 				if review.CommitID != pullRequest.Head.SHA {
 					if row.HomeworkValues[homeworkNumber] != string(domain.AwaitingReviewValue) {
 						homeworkResult := dto.HomeworkUpdate{
@@ -196,7 +196,7 @@ func checkHomeworks(ctx context.Context, opt Options, githubClient GitHubClient,
 					}
 				}
 
-			case "APPROVED":
+			case domain.GitHubReviewApproved:
 				grade, err := domain.ExtractGrade(review.Body)
 				if err != nil {
 					addCellIssue(dto.CellIssue{

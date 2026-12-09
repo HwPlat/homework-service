@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/HwPlat/homework-service/internal/domain"
 	"github.com/HwPlat/homework-service/internal/dto"
 	"github.com/HwPlat/homework-service/internal/usecase"
 	kafkago "github.com/segmentio/kafka-go"
@@ -18,7 +19,7 @@ func (c *Consumer) ReadReviewResults(ctx context.Context) (usecase.ReviewBatch, 
 	readCtx, cancel := context.WithTimeout(ctx, reviewResultsReadTimeout)
 	defer cancel()
 
-	var results []dto.ReviewResult
+	var results []domain.AIReviewResult
 	var messages []kafkago.Message
 
 	for {
@@ -37,17 +38,30 @@ func (c *Consumer) ReadReviewResults(ctx context.Context) (usecase.ReviewBatch, 
 			return nil, err
 		}
 
-		var result dto.ReviewResult
+		messages = append(messages, message)
+
+		var result dto.AIReviewResult
 		if err := json.Unmarshal(message.Value, &result); err != nil {
 			slog.Warn(
 				"результат Kafka пропущен: некорректный JSON",
 				"topic", message.Topic, "partition", message.Partition, "offset", message.Offset, "err", err,
 			)
-			messages = append(messages, message)
 			continue
 		}
 
-		results = append(results, result)
-		messages = append(messages, message)
+		if result.Event != domain.AIReviewApproved && result.Event != domain.AIReviewChangesRequested {
+			slog.Warn(
+				"результат Kafka пропущен: неизвестное событие",
+				"student_id", result.StudentID, "homework", result.HomeworkNumber, "event", result.Event,
+			)
+			continue
+		}
+
+		results = append(results, domain.AIReviewResult{
+			StudentID:      result.StudentID,
+			HomeworkNumber: result.HomeworkNumber,
+			Decision:       result.Event,
+			Grade:          result.Grade,
+		})
 	}
 }

@@ -3,17 +3,17 @@ package kafka
 import (
 	"context"
 
-	"github.com/HwPlat/homework-service/internal/dto"
+	"github.com/HwPlat/homework-service/internal/domain"
 	kafkago "github.com/segmentio/kafka-go"
 )
 
 type reviewBatch struct {
-	results  []dto.ReviewResult
+	results  []domain.AIReviewResult
 	messages []kafkago.Message
 	consumer *Consumer
 }
 
-func (r *reviewBatch) Results() []dto.ReviewResult {
+func (r *reviewBatch) Results() []domain.AIReviewResult {
 	return r.results
 }
 

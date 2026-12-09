@@ -15,7 +15,7 @@ type homeworkKey struct {
 }
 
 func compareReviews(table dto.Table, githubResults []dto.HomeworkUpdate,
-	aiResults []dto.ReviewResult, homeworkCount int) ([]dto.HomeworkUpdate, []string) {
+	aiResults []domain.AIReviewResult, homeworkCount int) ([]dto.HomeworkUpdate, []string) {
 	studentIDToRow := make(map[int]dto.TableRow)
 	updatesByHomework := make(map[homeworkKey]dto.HomeworkUpdate)
 	conflicts := []string{}
@@ -49,8 +49,8 @@ func compareReviews(table dto.Table, githubResults []dto.HomeworkUpdate,
 
 		var aiValue domain.HomeworkValue
 		var aiText string
-		switch aiResult.Event {
-		case "APPROVE":
+		switch aiResult.Decision {
+		case domain.AIReviewApproved:
 			if aiResult.Grade < 1 {
 				slog.Warn(
 					"результат Kafka пропущен: оценка должна быть не меньше 1",
@@ -60,13 +60,13 @@ func compareReviews(table dto.Table, githubResults []dto.HomeworkUpdate,
 			}
 			aiValue = domain.GradeValue(aiResult.Grade)
 			aiText = strconv.Itoa(aiResult.Grade)
-		case "REQUEST_CHANGES":
+		case domain.AIReviewChangesRequested:
 			aiValue = domain.NeedsChangesValue
 			aiText = string(domain.NeedsChangesValue)
 		default:
 			slog.Warn(
-				"результат Kafka пропущен: неизвестное событие",
-				"student_id", aiResult.StudentID, "homework", aiResult.HomeworkNumber, "event", aiResult.Event,
+				"результат ревью пропущен: неизвестное решение",
+				"student_id", aiResult.StudentID, "homework", aiResult.HomeworkNumber, "decision", aiResult.Decision,
 			)
 			continue
 		}

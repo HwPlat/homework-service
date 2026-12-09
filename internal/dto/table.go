@@ -12,3 +12,19 @@ type Table struct {
 	CellIssues            []CellIssue
 	RequiredColumnNumbers RequiredColumnNumbers
 }
+
+type TableRow struct {
+	RowNumber        int
+	StudentID        int
+	Name             string
+	GitHubRepository string
+	GradedHomeworks  map[int]bool
+	HomeworkValues   map[int]string
+}
+
+type CellIssue struct {
+	RowNumber    int
+	ColumnNumber int
+	Comment      string
+	LogMessage   string
+}
