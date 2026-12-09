@@ -2,7 +2,6 @@ GOCACHE ?= /tmp/go-build
 GOLANGCI_LINT ?= golangci-lint
 
 export GOLANGCI_LINT_CACHE ?= /tmp/golangci-lint
-export GOTOOLCHAIN ?= go1.27.1
 
 GO_FILES := $(shell find . -type f -name '*.go')
 
